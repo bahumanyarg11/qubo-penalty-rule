@@ -371,39 +371,41 @@ $\mathcal{O}(\log b)$ extra variables, and therefore $\mathcal{O}(\log b)$ extra
 qubits, per constraint.
 
 \subsection{Formulation B: unbalanced penalization}
-With the signed residual $h(x)=b-a^{\!\top}x$ for $\le$ (and $a^{\!\top}x-b$ for
-$\ge$), so $h\ge0$ is feasible,
+With the signed normalized residual $\tilde{h}_k(x)=(b_k-a_k^{\!\top}x)/s(a_k,b_k)$ for $\le$
+(and $(a_k^{\!\top}x-b_k)/s(a_k,b_k)$ for $\ge$), where $s(a_k,b_k)=\|a_k\|_\infty=\max_i|a_{k,i}|$
+is the constraint scale factor, so $\tilde{h}_k\ge0$ is feasible and dimensionless:
 \begin{equation}
-H_B = \sigma\, c^{\!\top}x + \!\!\sum_{\text{constr.}}\!\!\big[{-}\lambda_1 h(x)+\lambda_2 h(x)^2\big],
+H_B = \sigma\, c^{\!\top}x + \!\!\sum_{k=1}^m\!\!\big[{-}\lambda_1 \tilde{h}_k(x)+\lambda_2 \tilde{h}_k(x)^2\big],
 \quad \lambda_2=\kappa\lambda_1 .
 \end{equation}
-The penalty $\lambda_1(\kappa h^2-h)$ is minimized at $h^\star=1/(2\kappa)$;
-because $h^\star\to\infty$ as $\kappa\to 0$, a \emph{small} $\kappa$ places the
+The penalty $\lambda_1(\kappa \tilde{h}^2-\tilde{h})$ is minimized at $\tilde{h}^\star=1/(2\kappa)$;
+because $\tilde{h}^\star\to\infty$ as $\kappa\to 0$, a \emph{small} $\kappa$ places the
 well far into the feasible region.  This makes the penalty landscape very flat
-for feasible solutions (large positive $h$), so slack is not over-penalized, while
-violations ($h<0$) are still penalized steeply by the dominant linear term
-$-\lambda_1 h$.  The asymmetry between the slow-falling feasible side and the
+for feasible solutions (large positive $\tilde{h}$), so slack is not over-penalized, while
+violations ($\tilde{h}<0$) are still penalized steeply by the dominant linear term
+$-\lambda_1 \tilde{h}$.  The asymmetry between the slow-falling feasible side and the
 steep infeasible side is precisely the mechanism that makes unbalanced
 penalization effective.  We use $\kappa=0.03$ throughout (one stabilizer
 constant) and find it robust for both senses of the constraints, enabling
 unbalanced penalization to work on multi-constraint packing and on covering
 problems alike. Formulation B has exactly $n$ variables (qubits).
 
-\subsection{Normalized penalty}
+\subsection{Normalized penalty and representation invariance}
 We express the penalty in units of the objective scale, $B=\rho\,c_{\max}$ and
-$\lambda_1=\rho\,c_{\max}$ with $c_{\max}=\max_i|c_i|$, so $\rho$ is dimensionless
-and comparable between instances and problems. The rule is a choice of one
+$\lambda_1=\rho\,c_{\max}$ with $c_{\max}=\max_i|c_i|$, alongside the row-scale
+normalization $s(a_k,b_k)=\|a_k\|_\infty$, so $\rho$ is dimensionless
+and comparable between instances, units, and problems. The rule is a choice of one
 constant $\hat\rho$.
 
 \subsection{Worked example}
 For concreteness, let us consider a four-item knapsack with values
 $c=(8,5,3,2)$, weights $w=(6,4,3,2)$, and capacity $W=8$. The optimum is
-$x^\star=(1,0,0,1)$ with value $10$. For $c_{\max}=8$ and $\hat\rho=0.1$, the
-\emph{slack} QUBO introduces $\lceil\log_2(W{+}1)\rceil=4$ slack bits (total $8$
-variables) and penalty weight $B=0.8$, connecting all eight variables via the
-squared residual. The \emph{unbalanced} QUBO has no slack (four variables), with
-$\lambda_1=\rho c_{\max}=0.8$ and $\lambda_2=\kappa\lambda_1=0.024$, and its only
-quadratic terms are the six item--item couplings of $h^2$. Both encode
+$x^\star=(1,0,0,1)$ with value $10$. Here $c_{\max}=8$ and constraint scale $s=\|w\|_\infty=6$.
+For $\hat\rho=0.1$, the \emph{slack} QUBO introduces $\lceil\log_2(W{+}1)\rceil=4$ slack bits
+(total $8$ variables) and normalized squared residual $((w^\top x + S - W)/s)^2$.
+The \emph{unbalanced} QUBO has no slack (four variables), with
+$\lambda_1=\rho c_{\max}=0.8$ and $\lambda_2=\kappa\lambda_1=0.024$, operating on the
+normalized residual $\tilde{h}=(W-w^\top x)/s$. Both encode
 $x^\star$ near the ground state at $\hat\rho$; the unbalanced one does so with
 half the variables and a far sparser coupling graph, which is exactly the
 asymptotic behaviour formalized below and measured in \S\ref{sec:qaoa}. Instead,
@@ -415,39 +417,37 @@ but blow up the coefficient range by a factor 10, reducing the annealing gap
 \label{sec:theory}
 \begin{proposition}[Feasibility threshold]
 \label{prop:thresh}
-For a packing constraint with integer data, any single-variable flip that
-breaks feasibility raises $a^{\!\top}x$ by at least one unit and thus raises the
-penalty by at least $\rho\,c_{\max}$ to leading order, while improving the
-objective by at most $c_{\max}$. Hence for $\rho>1$ no single feasible-to-
+For a packing constraint with integer data and row scale $s=\|a\|_\infty$, any single-variable flip that
+breaks feasibility raises $a^{\!\top}x$ by at least $\min_{i:a_i>0} a_i$ units (a fractional step of at least $\min a_i/s$) and thus raises the
+penalty by at least $\rho\,c_{\max}(\min a_i/s)$ to leading order, while improving the
+objective by at most $c_{\max}$. Hence for $\rho \ge s/\min a_i$ no single feasible-to-
 infeasible flip is profitable, and the constrained optimum is a local minimum
 of the QUBO.
 \end{proposition}
 \begin{corollary}[Size invariance]
 \label{cor:size}
-Because the threshold is stated in units of $c_{\max}$, it is independent of
-$n$ and of the number of items. The \emph{normalized} penalty that just enforces
+Because the threshold is stated in units of $c_{\max}$ and normalized by row scale $s$, it is independent of
+$n$ and of the number of items. The \emph{normalized} penalty that enforces
 feasibility is therefore size-invariant, which is what permits a single
 $\hat\rho$ to serve all sizes.
 \end{corollary}
-\begin{proposition}[Scale covariance]
+\begin{proposition}[Joint representation and scale invariance]
 \label{prop:scale}
-Let $H_\rho(x)=\sigma\,c^{\!\top}x+\rho\,c_{\max}\,P(x)$ be the normalized QUBO
-for objective coefficients $c$ and let $c'=\alpha c$ for any $\alpha>0$. Then
-$H'_\rho$ built from $c'$ satisfies $H'_\rho=\alpha H_\rho$, so it has the
-\emph{same} set of minimizers, and the same feasibility rate and expected
-approximation ratio, for every fixed $\rho$.
+Let problem $P$ have objective $c$ and constraints $a_k^\top x \le b_k$ ($k=1,\dots,m$).
+Consider an equivalent rescaled problem $P'$ with $c'=\alpha c$ ($\alpha>0$) and
+$(a'_k, b'_k) = (t_k a_k, t_k b_k)$ with arbitrary row multipliers $t_k>0$.
+With $s(a'_k, b'_k) = \|a'_k\|_\infty = t_k \|a_k\|_\infty = t_k s(a_k, b_k)$, the normalized residuals satisfy:
+\begin{equation}
+\tilde{h}'_k(x) = \frac{b'_k - (a'_k)^\top x}{s(a'_k, b'_k)} = \frac{t_k(b_k - a_k^\top x)}{t_k s(a_k, b_k)} = \tilde{h}_k(x) \quad \forall x \in \{0,1\}^n.
+\end{equation}
+Consequently, for any fixed $\rho$, the QUBO Hamiltonian built for $P'$ satisfies $H'_{P',\rho}(x) = \alpha H_{P,\rho}(x)$.
+The energy spectrum ranking, optimal penalty multiplier $\hat\rho$, feasibility rates, and approximation ratios are strictly invariant under arbitrary independent positive row rescalings $\{t_k>0\}$ and objective rescaling $\alpha>0$.
 \end{proposition}
 \begin{proof}
-$c'_{\max}=\alpha c_{\max}$, hence $H'_\rho=\sigma\,\alpha c^{\!\top}x+\rho\,
-\alpha c_{\max}P(x)=\alpha H_\rho$. Minimizers and the induced sampling
-distribution of an energy-based solver depend on $H$ only up to a positive
-scalar (which rescales temperature), so all reported metrics are unchanged.
+By direct evaluation, $\tilde{h}'_k(x) = \tilde{h}_k(x)$ for every constraint row $k$. With $\lambda'_1 = \rho c'_{\max} = \alpha \rho c_{\max} = \alpha \lambda_1$ and $\lambda'_2 = \kappa \lambda'_1 = \alpha \lambda_2$, every linear and quadratic term in the constraint penalty scales by $\alpha$. The objective term $\sigma (c')^\top x = \alpha \sigma c^\top x$ also scales by $\alpha$. Thus $H'_{P',\rho}(x) = \alpha H_{P,\rho}(x)$ identically for all $x \in \{0,1\}^n$. Minimizers, thermal Boltzmann distributions, and the dimensionless expected ratios are invariant under positive scalar multiplication $\alpha > 0$.
 \end{proof}
 \begin{remark}
-Proposition~\ref{prop:scale} is why a \emph{normalized} multiplier, not an
-absolute penalty, is the right object to fix: it is invariant to the objective's
-units and magnitude. An absolute rule such as ``$B=100$'' would have to be
-re-derived for every rescaling of the data; the normalized $\hat\rho$ does not.
+Proposition~\ref{prop:scale} proves that the joint $(c_{\max}, \|a_k\|_\infty)$ normalization resolves the representation-dependence problem: two users encoding the same optimization problem in different physical units (e.g.\ kg vs.\ grams, or dollars vs.\ cents) obtain identical normalized residuals $\tilde{h}_k(x)$ and an identically invariant recommended penalty $\hat\rho$.
 \end{remark}
 \noindent The empirically best $\hat\rho$ lies \emph{below} the worst-case
 threshold of Prop.~\ref{prop:thresh}: heuristic and quantum samplers benefit

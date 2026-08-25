@@ -157,6 +157,26 @@ def test_spectral_gap():
     print("  ok  spectral_gap")
 
 
+def test_row_scale_invariance():
+    """Verify that positive row rescaling (a -> t*a, b -> t*b) leaves the
+    normalized-residual QUBO identical."""
+    for prob_name in ["KP", "MKP"]:
+        prob = P.GENERATORS[prob_name](8, 42)
+        # Create a rescaled copy with constraint coefficients and rhs multiplied by 10
+        scaled_cons = [P.Constraint(c.a * 10.0, c.b * 10.0, c.sense) for c in prob.constraints]
+        scaled_prob = P.Problem(prob.name, prob.n, prob.sense, prob.c, scaled_cons, prob.seed)
+
+        # Unbalanced BQM must be identical
+        bqm1, _, _ = Q.build_unbalanced(prob, 0.1)
+        bqm2, _, _ = Q.build_unbalanced(scaled_prob, 0.1)
+        for k in bqm1.linear:
+            assert abs(bqm1.linear[k] - bqm2.linear[k]) < 1e-10
+        for k in bqm1.quadratic:
+            assert abs(bqm1.quadratic[k] - bqm2.quadratic[k]) < 1e-10
+        assert abs(bqm1.offset - bqm2.offset) < 1e-10
+    print("  ok  row_scale_invariance")
+
+
 def main():
     print("Running correctness tests...")
     test_exact_matches_brute()
@@ -167,6 +187,7 @@ def main():
     test_qaoa_simulator()
     test_noise_model()
     test_spectral_gap()
+    test_row_scale_invariance()
     print("All tests passed.")
 
 

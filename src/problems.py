@@ -33,6 +33,13 @@ class Constraint:
     b: float           # right-hand side
     sense: str         # '<=' or '>='
 
+    @property
+    def scale(self) -> float:
+        """Row scale s(a, b) for representation-invariant residual normalization.
+        Uses ||a||_inf = max_i |a_i| (or 1.0 if empty/zero)."""
+        s = float(np.max(np.abs(self.a))) if len(self.a) > 0 else 1.0
+        return s if s > 1e-9 else 1.0
+
 
 @dataclass(frozen=True)
 class Problem:

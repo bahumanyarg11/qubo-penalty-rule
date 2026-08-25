@@ -58,24 +58,25 @@ def _objective_expr(prob: Problem, xs, A: float):
     return sign * A * quicksum(float(prob.c[i]) * xs[i] for i in range(prob.n))
 
 
-def build_slack(prob: Problem, rho: float, A: float = 1.0):
+def build_slack(prob: Problem, rho: float, A: float = 1.0, normalize_residual: bool = True):
     B = rho * prob.c_max
     xs = [Binary(f"x_{i}") for i in range(prob.n)]
     H = _objective_expr(prob, xs, A)
     sidx = 0
     n_slack = 0
     for con in prob.constraints:
+        s = con.scale if normalize_residual else 1.0
         ax = quicksum(float(con.a[i]) * xs[i] for i in range(prob.n))
         if con.sense == "<=":
             S_max = int(round(con.b))                 # a.x in [0, b]
             coeffs = slack_coefficients(S_max)
             S = quicksum(c * Binary(f"s_{sidx+j}") for j, c in enumerate(coeffs))
-            residual = ax + S - con.b
+            residual = (ax + S - con.b) / s
         else:  # '>='
             S_max = int(round(con.a.sum() - con.b))   # a.x - b in [0, sum a - b]
             coeffs = slack_coefficients(S_max)
             S = quicksum(c * Binary(f"s_{sidx+j}") for j, c in enumerate(coeffs))
-            residual = ax - S - con.b
+            residual = (ax - S - con.b) / s
         sidx += len(coeffs)
         n_slack += len(coeffs)
         H = H + B * (residual ** 2)
@@ -94,14 +95,15 @@ KAPPA = 0.03
 
 
 def build_unbalanced(prob: Problem, rho: float, A: float = 1.0,
-                     kappa: float = KAPPA):
+                     kappa: float = KAPPA, normalize_residual: bool = True):
     lambda1 = rho * prob.c_max
     lambda2 = kappa * lambda1
     xs = [Binary(f"x_{i}") for i in range(prob.n)]
     H = _objective_expr(prob, xs, A)
     for con in prob.constraints:
+        s = con.scale if normalize_residual else 1.0
         ax = quicksum(float(con.a[i]) * xs[i] for i in range(prob.n))
-        h = (con.b - ax) if con.sense == "<=" else (ax - con.b)  # >=0 feasible
+        h = ((con.b - ax) if con.sense == "<=" else (ax - con.b)) / s  # >=0 feasible
         H = H - lambda1 * h + lambda2 * (h ** 2)
     bqm = _as_bqm(H)
     labels = [f"x_{i}" for i in range(prob.n)]
