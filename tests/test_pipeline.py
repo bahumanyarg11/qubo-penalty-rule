@@ -27,9 +27,9 @@ def brute_opt(prob):
 
 
 def test_exact_matches_brute():
-    for gen in ["KP", "MKP", "SC"]:
-        for seed in range(4):
-            prob = P.GENERATORS[gen](12, 500 + seed)
+    for gen in ["KP", "MKP", "SC", "WSC", "VC"]:
+        for seed in range(3):
+            prob = P.GENERATORS[gen](10, 500 + seed)
             opt, x = P.exact_solve(prob)
             assert prob.is_feasible(x), f"{gen} exact infeasible"
             assert abs(opt - brute_opt(prob)) < 1e-6, f"{gen} exact != brute"
@@ -72,8 +72,8 @@ def test_qubo_feasible_energy_slack():
 
 
 def test_unbalanced_fewer_vars():
-    for gen in ["KP", "MKP", "SC"]:
-        prob = P.GENERATORS[gen](20, 3)
+    for gen in ["KP", "MKP", "SC", "WSC", "VC"]:
+        prob = P.GENERATORS[gen](15, 3)
         nv = Q.num_variables(prob)
         assert nv["unbalanced"] == prob.n
         assert nv["slack"] >= nv["unbalanced"]

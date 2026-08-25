@@ -44,12 +44,18 @@ def boot_ci(x, n=5000, seed=0):
 
 def main():
     df = load("main")
-    rho_slack = fit_constant(df, "slack")
-    rho_unb = fit_constant(df, "unbalanced")
+    # Strict out-of-sample protocol (Reviewer 1 Major Concern 6):
+    # Fit coefficients ONLY on training instances (index < 10), freeze them,
+    # and evaluate on the held-out test instances (index >= 10).
+    train_df = df[df.instance < 10]
+    test_df = df[df.instance >= 10]
+
+    rho_slack = fit_constant(train_df, "slack")
+    rho_unb = fit_constant(train_df, "unbalanced")
 
     rows, var_rows = [], []
     for prob in PROBLEMS:
-        d = df[df.problem == prob]
+        d = test_df[test_df.problem == prob]
         s = ratio_at(d, "slack", rho_slack)
         u = ratio_at(d, "unbalanced", rho_unb)
         idx = s.index.intersection(u.index)

@@ -169,4 +169,46 @@ def make_set_cover(n: int, seed: int, universe_ratio: float = 1.0,
                    meta={"U": U, "p_cover": p_cover})
 
 
-GENERATORS = {"KP": make_knapsack, "MKP": make_mkp, "SC": make_set_cover}
+def make_weighted_set_cover(n: int, seed: int, universe_ratio: float = 1.0,
+                            p_cover: float = 0.35) -> Problem:
+    """Weighted Set Cover (WSC): random set costs c_j in [1, 20] and covering constraints >= 1.
+    Tests penalty normalization under heterogeneous covering costs."""
+    rng = np.random.default_rng(seed)
+    U = max(2, int(round(universe_ratio * n)))
+    M = (rng.random((U, n)) < p_cover).astype(float)
+    for e in range(U):
+        if M[e].sum() == 0:
+            M[e, rng.integers(0, n)] = 1.0
+    c = rng.integers(1, 21, size=n).astype(float)
+    cons = [Constraint(M[e].copy(), 1.0, ">=") for e in range(U)]
+    return Problem("WSC", n, "min", c, cons, seed,
+                   meta={"U": U, "p_cover": p_cover, "weighted": True})
+
+
+def make_vertex_cover(n: int, seed: int, p_edge: float = 0.35) -> Problem:
+    """Minimum Vertex Cover (VC): min sum c_u x_u s.t. x_u + x_v >= 1 for each edge (u, v)."""
+    rng = np.random.default_rng(seed)
+    c = rng.integers(1, 21, size=n).astype(float)
+    cons = []
+    for u in range(n):
+        for v in range(u + 1, n):
+            if rng.random() < p_edge:
+                a = np.zeros(n, dtype=float)
+                a[u] = 1.0
+                a[v] = 1.0
+                cons.append(Constraint(a, 1.0, ">="))
+    if len(cons) == 0:
+        a = np.zeros(n, dtype=float)
+        a[0] = 1.0
+        a[1] = 1.0
+        cons.append(Constraint(a, 1.0, ">="))
+    return Problem("VC", n, "min", c, cons, seed, meta={"p_edge": p_edge})
+
+
+GENERATORS = {
+    "KP": make_knapsack,
+    "MKP": make_mkp,
+    "SC": make_set_cover,
+    "WSC": make_weighted_set_cover,
+    "VC": make_vertex_cover,
+}

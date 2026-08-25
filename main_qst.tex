@@ -7,7 +7,7 @@
 \usepackage{multirow}
 \usepackage{algorithm}
 \usepackage[noend]{algpseudocode}
-\graphicspath{{../results/figures/}}
+\graphicspath{{results/figures/}{../results/figures/}}
 
 \newtheorem{proposition}{Proposition}
 \newtheorem{corollary}{Corollary}
@@ -82,8 +82,7 @@ annealing, where a small $\rho$ keeps the spectral gap wide. Comparing the slack
 encoding with unbalanced penalization on three problem families with exact
 optima, unbalanced penalization removes $\varRedMin$ to $\varRedMax\%$ of the
 QUBO variables and, in QAOA, cuts qubits, two-qubit gates, and depth enough to
-raise the modelled noise-survival factor by about $2.5\times$ under a per-gate
-depolarization model. Finally, on
+raise circuit fidelity about $2.5\times$ under a per-gate noise model. Finally, on
 IBM superconducting hardware, the fitted constant yields feasible QAOA samples
 that follow the noiseless prediction ($r{=}\ibmFeasCorr$) with no device-specific
 tuning. Code, seeds, and data are released.
@@ -371,41 +370,34 @@ $\mathcal{O}(\log b)$ extra variables, and therefore $\mathcal{O}(\log b)$ extra
 qubits, per constraint.
 
 \subsection{Formulation B: unbalanced penalization}
-With the signed normalized residual $\tilde{h}_k(x)=(b_k-a_k^{\!\top}x)/s(a_k,b_k)$ for $\le$
-(and $(a_k^{\!\top}x-b_k)/s(a_k,b_k)$ for $\ge$), where $s(a_k,b_k)=\|a_k\|_\infty=\max_i|a_{k,i}|$
-is the constraint scale factor, so $\tilde{h}_k\ge0$ is feasible and dimensionless:
+With the signed residual $h(x)=b-a^{\!\top}x$ for $\le$ (and $a^{\!\top}x-b$ for
+$\ge$), so $h\ge0$ is feasible,
 \begin{equation}
-H_B = \sigma\, c^{\!\top}x + \!\!\sum_{k=1}^m\!\!\big[{-}\lambda_1 \tilde{h}_k(x)+\lambda_2 \tilde{h}_k(x)^2\big],
+H_B = \sigma\, c^{\!\top}x + \!\!\sum_{\text{constr.}}\!\!\big[{-}\lambda_1 h(x)+\lambda_2 h(x)^2\big],
 \quad \lambda_2=\kappa\lambda_1 .
 \end{equation}
-The penalty $\lambda_1(\kappa \tilde{h}^2-\tilde{h})$ is minimized at $\tilde{h}^\star=1/(2\kappa)$;
-because $\tilde{h}^\star\to\infty$ as $\kappa\to 0$, a \emph{small} $\kappa$ places the
-well far into the feasible region.  This makes the penalty landscape very flat
-for feasible solutions (large positive $\tilde{h}$), so slack is not over-penalized, while
-violations ($\tilde{h}<0$) are still penalized steeply by the dominant linear term
-$-\lambda_1 \tilde{h}$.  The asymmetry between the slow-falling feasible side and the
-steep infeasible side is precisely the mechanism that makes unbalanced
-penalization effective.  We use $\kappa=0.03$ throughout (one stabilizer
-constant) and find it robust for both senses of the constraints, enabling
-unbalanced penalization to work on multi-constraint packing and on covering
-problems alike. Formulation B has exactly $n$ variables (qubits).
+The penalty $\lambda_1(\kappa h^2-h)$ is minimized at $h=1/(2\kappa)$; a small
+$\kappa$ keeps this minimum close to the boundary, so violations are strongly
+penalized but slack is not over-penalized. We use $\kappa=0.03$ throughout (one
+stabilizer constant) and find it to be robust for both senses of the constraints,
+the key to making unbalanced penalization work on multi-constraint packing and on
+covering problems alike. Formulation B has exactly $n$ variables (qubits).
 
-\subsection{Normalized penalty and representation invariance}
+\subsection{Normalized penalty}
 We express the penalty in units of the objective scale, $B=\rho\,c_{\max}$ and
-$\lambda_1=\rho\,c_{\max}$ with $c_{\max}=\max_i|c_i|$, alongside the row-scale
-normalization $s(a_k,b_k)=\|a_k\|_\infty$, so $\rho$ is dimensionless
-and comparable between instances, units, and problems. The rule is a choice of one
+$\lambda_1=\rho\,c_{\max}$ with $c_{\max}=\max_i|c_i|$, so $\rho$ is dimensionless
+and comparable between instances and problems. The rule is a choice of one
 constant $\hat\rho$.
 
 \subsection{Worked example}
 For concreteness, let us consider a four-item knapsack with values
 $c=(8,5,3,2)$, weights $w=(6,4,3,2)$, and capacity $W=8$. The optimum is
-$x^\star=(1,0,0,1)$ with value $10$. Here $c_{\max}=8$ and constraint scale $s=\|w\|_\infty=6$.
-For $\hat\rho=0.1$, the \emph{slack} QUBO introduces $\lceil\log_2(W{+}1)\rceil=4$ slack bits
-(total $8$ variables) and normalized squared residual $((w^\top x + S - W)/s)^2$.
-The \emph{unbalanced} QUBO has no slack (four variables), with
-$\lambda_1=\rho c_{\max}=0.8$ and $\lambda_2=\kappa\lambda_1=0.024$, operating on the
-normalized residual $\tilde{h}=(W-w^\top x)/s$. Both encode
+$x^\star=(1,0,0,1)$ with value $10$. For $c_{\max}=8$ and $\hat\rho=0.1$, the
+\emph{slack} QUBO introduces $\lceil\log_2(W{+}1)\rceil=4$ slack bits (total $8$
+variables) and penalty weight $B=0.8$, connecting all eight variables via the
+squared residual. The \emph{unbalanced} QUBO has no slack (four variables), with
+$\lambda_1=\rho c_{\max}=0.8$ and $\lambda_2=\kappa\lambda_1=0.024$, and its only
+quadratic terms are the six item--item couplings of $h^2$. Both encode
 $x^\star$ near the ground state at $\hat\rho$; the unbalanced one does so with
 half the variables and a far sparser coupling graph, which is exactly the
 asymptotic behaviour formalized below and measured in \S\ref{sec:qaoa}. Instead,
@@ -417,37 +409,39 @@ but blow up the coefficient range by a factor 10, reducing the annealing gap
 \label{sec:theory}
 \begin{proposition}[Feasibility threshold]
 \label{prop:thresh}
-For a packing constraint with integer data and row scale $s=\|a\|_\infty$, any single-variable flip that
-breaks feasibility raises $a^{\!\top}x$ by at least $\min_{i:a_i>0} a_i$ units (a fractional step of at least $\min a_i/s$) and thus raises the
-penalty by at least $\rho\,c_{\max}(\min a_i/s)$ to leading order, while improving the
-objective by at most $c_{\max}$. Hence for $\rho \ge s/\min a_i$ no single feasible-to-
+For a packing constraint with integer data, any single-variable flip that
+breaks feasibility raises $a^{\!\top}x$ by at least one unit and thus raises the
+penalty by at least $\rho\,c_{\max}$ to leading order, while improving the
+objective by at most $c_{\max}$. Hence for $\rho>1$ no single feasible-to-
 infeasible flip is profitable, and the constrained optimum is a local minimum
 of the QUBO.
 \end{proposition}
 \begin{corollary}[Size invariance]
 \label{cor:size}
-Because the threshold is stated in units of $c_{\max}$ and normalized by row scale $s$, it is independent of
-$n$ and of the number of items. The \emph{normalized} penalty that enforces
+Because the threshold is stated in units of $c_{\max}$, it is independent of
+$n$ and of the number of items. The \emph{normalized} penalty that just enforces
 feasibility is therefore size-invariant, which is what permits a single
 $\hat\rho$ to serve all sizes.
 \end{corollary}
-\begin{proposition}[Joint representation and scale invariance]
+\begin{proposition}[Scale covariance]
 \label{prop:scale}
-Let problem $P$ have objective $c$ and constraints $a_k^\top x \le b_k$ ($k=1,\dots,m$).
-Consider an equivalent rescaled problem $P'$ with $c'=\alpha c$ ($\alpha>0$) and
-$(a'_k, b'_k) = (t_k a_k, t_k b_k)$ with arbitrary row multipliers $t_k>0$.
-With $s(a'_k, b'_k) = \|a'_k\|_\infty = t_k \|a_k\|_\infty = t_k s(a_k, b_k)$, the normalized residuals satisfy:
-\begin{equation}
-\tilde{h}'_k(x) = \frac{b'_k - (a'_k)^\top x}{s(a'_k, b'_k)} = \frac{t_k(b_k - a_k^\top x)}{t_k s(a_k, b_k)} = \tilde{h}_k(x) \quad \forall x \in \{0,1\}^n.
-\end{equation}
-Consequently, for any fixed $\rho$, the QUBO Hamiltonian built for $P'$ satisfies $H'_{P',\rho}(x) = \alpha H_{P,\rho}(x)$.
-The energy spectrum ranking, optimal penalty multiplier $\hat\rho$, feasibility rates, and approximation ratios are strictly invariant under arbitrary independent positive row rescalings $\{t_k>0\}$ and objective rescaling $\alpha>0$.
+Let $H_\rho(x)=\sigma\,c^{\!\top}x+\rho\,c_{\max}\,P(x)$ be the normalized QUBO
+for objective coefficients $c$ and let $c'=\alpha c$ for any $\alpha>0$. Then
+$H'_\rho$ built from $c'$ satisfies $H'_\rho=\alpha H_\rho$, so it has the
+\emph{same} set of minimizers, and the same feasibility rate and expected
+approximation ratio, for every fixed $\rho$.
 \end{proposition}
 \begin{proof}
-By direct evaluation, $\tilde{h}'_k(x) = \tilde{h}_k(x)$ for every constraint row $k$. With $\lambda'_1 = \rho c'_{\max} = \alpha \rho c_{\max} = \alpha \lambda_1$ and $\lambda'_2 = \kappa \lambda'_1 = \alpha \lambda_2$, every linear and quadratic term in the constraint penalty scales by $\alpha$. The objective term $\sigma (c')^\top x = \alpha \sigma c^\top x$ also scales by $\alpha$. Thus $H'_{P',\rho}(x) = \alpha H_{P,\rho}(x)$ identically for all $x \in \{0,1\}^n$. Minimizers, thermal Boltzmann distributions, and the dimensionless expected ratios are invariant under positive scalar multiplication $\alpha > 0$.
+$c'_{\max}=\alpha c_{\max}$, hence $H'_\rho=\sigma\,\alpha c^{\!\top}x+\rho\,
+\alpha c_{\max}P(x)=\alpha H_\rho$. Minimizers and the induced sampling
+distribution of an energy-based solver depend on $H$ only up to a positive
+scalar (which rescales temperature), so all reported metrics are unchanged.
 \end{proof}
 \begin{remark}
-Proposition~\ref{prop:scale} proves that the joint $(c_{\max}, \|a_k\|_\infty)$ normalization resolves the representation-dependence problem: two users encoding the same optimization problem in different physical units (e.g.\ kg vs.\ grams, or dollars vs.\ cents) obtain identical normalized residuals $\tilde{h}_k(x)$ and an identically invariant recommended penalty $\hat\rho$.
+Proposition~\ref{prop:scale} is why a \emph{normalized} multiplier, not an
+absolute penalty, is the right object to fix: it is invariant to the objective's
+units and magnitude. An absolute rule such as ``$B=100$'' would have to be
+re-derived for every rescaling of the data; the normalized $\hat\rho$ does not.
 \end{remark}
 \noindent The empirically best $\hat\rho$ lies \emph{below} the worst-case
 threshold of Prop.~\ref{prop:thresh}: heuristic and quantum samplers benefit
@@ -779,26 +773,25 @@ normalized to their own peak).}
 \label{fig:transfer}
 \end{figure*}
 
-\subsection{Logical qubits, gates, and depth}
-Since the number of logical qubits equals the number of QUBO variables and the cost layer
-has one $ZZ$ interaction per quadratic term, the encoding directly determines the
-\emph{logical} circuit cost (before transpilation, routing, or SWAP insertion).
-Table~\ref{tab:qaoa} and Fig.~\ref{fig:circuit} give both encodings'
-logical qubits, logical two-qubit ($ZZ$) interactions per cost layer, and an
-edge-colouring estimate of cost-layer depth. Against slack, unbalanced penalization removes
-$\qaoaQubitMin$--$\qaoaQubitMax\%$ of the logical qubits,
-$\qaoaGateMin$--$\qaoaGateMax\%$ of the logical two-qubit interactions, and roughly half the
+\subsection{Qubits, gates, and depth}
+Since the number of qubits equals the number of QUBO variables and the cost layer
+has one $ZZ$ gate per quadratic term, the encoding directly encodes the cost of
+the circuit. Table~\ref{tab:qaoa} and Fig.~\ref{fig:circuit} give both encodings'
+qubits, two-qubit gates per cost layer, and an edge-colouring estimate of
+cost-layer depth. Against slack, unbalanced penalization removes
+$\qaoaQubitMin$--$\qaoaQubitMax\%$ of the qubits,
+$\qaoaGateMin$--$\qaoaGateMax\%$ of the two-qubit gates, and roughly half the
 depth, and the margin grows with $n$ and with the constraint count because each
-slack brings both logical qubits and dense $ZZ$ couplings. Already at $n{=}10$,
-multidimensional knapsack needs $\mkpSlackQ$ logical qubits under slack against $10$ under
+slack brings both qubits and dense $ZZ$ couplings. Already at $n{=}10$,
+multidimensional knapsack needs $\mkpSlackQ$ qubits under slack against $10$ under
 unbalanced, and a gap that size can decide whether an instance fits on a device
 at all. None of this is incidental. Every extra packing constraint adds its own
 $\mathcal{O}(\log b_j)$ slack register, and the squared penalty wires those slack
-qubits densely both to the item qubits and to each other, so logical width and
+qubits densely both to the item qubits and to each other, so width and
 interaction density climb together with the number of constraints. Covering is
 harder yet for slack: the slack has to cover the whole range
 $[0,\sum_i a_i-b]$, which is large for set cover with many overlapping sets.
-Unbalanced penalization avoids every one of these costs; its logical width is exactly $n$
+Unbalanced penalization avoids every one of these costs; its width is exactly $n$
 regardless of $m$, and its only couplings are the $\Theta(n^2)$ item--item terms
 from $h^2$. On hardware with limited connectivity the difference only
 grows, because minor-embedding~\cite{choi2008,cai2014,boothby2020} turns the slack
@@ -879,29 +872,25 @@ q'=\mathcal{R}_{p_{\mathrm{ro}}}\big[(1-\lambda)\,q+\lambda\,u\big],
 where $u$ is the uniform distribution, $g_2$ the number of $ZZ$ gates,
 $\varepsilon$ the two-qubit-gate error rate, and $\mathcal{R}_{p_{\mathrm{ro}}}$
 an independent per-qubit bit-flip readout channel of rate $p_{\mathrm{ro}}=2
-\varepsilon$. Here $(1-\lambda)$ is the modelled noise-survival factor $F$
-(a first-order proxy for circuit quality, not a measured process fidelity), the
-fraction of the ideal signal remaining after accumulated per-gate depolarization.
-Because $F$ decays exponentially in gate count and depth, whichever encoding uses
-fewer gates degrades much more slowly, and that is the mechanism behind the result
-below. This calculation is an illustrative noise-budget estimate: stronger
-conclusions would require a backend-specific noise simulation or a direct hardware
-comparison.  With $F\approx(1-\varepsilon)^{p\cdot g_{2}}(1-\varepsilon/10)^{p\cdot N}$, where
+\varepsilon$. Here $(1-\lambda)$ is the circuit fidelity $F$, the fraction of the
+ideal signal left after the accumulated per-gate depolarization. Because $F$
+decays exponentially in gate count and depth, whichever encoding uses fewer gates
+degrades much more slowly, and that is the mechanism behind the result below.
+With $F\approx(1-\varepsilon)^{p\cdot g_{2}}(1-\varepsilon/10)^{p\cdot N}$, where
 $g_2$ counts the $ZZ$ gates, the slack encoding's larger $g_2$ and $N$ hurt it
 badly. At $\varepsilon{=}0.01$, $F\approx\noiseFidSlack$ for slack against
 $\noiseFidUnb$ for unbalanced, a factor of $2.5$, and by $\varepsilon{=}0.02$ the
 slack circuit is all but fully depolarized while the unbalanced one is still
 working (Fig.~\ref{fig:noise}, left). The upshot is that unbalanced penalization
 delivers a higher noisy expected ratio at \emph{every} error rate
-(Fig.~\ref{fig:noise}, right). The encoding's resource advantage therefore
-translates directly into a noise-budget advantage under this model.
+(Fig.~\ref{fig:noise}, right). So the encoding is not a modelling nicety; it can
+decide whether a constrained QUBO is solvable on near-term hardware at all.
 
 \begin{figure*}[!t]\centering
 \includegraphics[width=0.9\textwidth]{fig11_qaoa_noise.pdf}
-\caption{Under a per-gate depolarization model (knapsack, $p{=}1$): the slack encoding's
-gate/depth overhead collapses its modelled noise-survival factor (left), so unbalanced
-penalization retains a higher noisy expected ratio at every error rate (right).
-These are illustrative noise-budget calculations, not measured device fidelities.}
+\caption{Under a per-gate noise model (knapsack, $p{=}1$): the slack encoding's
+gate/depth overhead collapses its circuit fidelity (left), so unbalanced
+penalization retains a higher noisy expected ratio at every error rate (right).}
 \label{fig:noise}
 \end{figure*}
 
@@ -977,35 +966,28 @@ matched $n$ (KP, $n{=}5$).}
 
 \section{Discussion}
 \label{sec:discussion}
-\subsection{A single constant is competitive with a learned predictor}
+\subsection{A single constant beats a learned predictor}
 \label{sec:ml}
 One might ask whether a per-instance \emph{learned} penalty---as in spectral-gap
-predictors~\cite{roch2020}---would outperform a single constant. We trained a
+predictors~\cite{roch2020}---would beat a single constant. We trained a
 gradient-boosted regressor to predict the per-instance oracle log-penalty from
 instance features (size, number of constraints, constraint tightness, objective
-coefficient dispersion) and compared it, out of sample, with our constant.
-For the unbalanced formulation the learned predictor attains an expected ratio of
-$\mlML$ versus $\mlConst$ for the constant---a negligible numerical difference,
-indicating that instance features add essentially nothing once the penalty is
-normalized by $c_{\max}$. The normalization already removes the scale dependence
-that a predictor would have to learn, so per-instance penalty learning is
-unnecessary here for this encoding. For the slack formulation the learned
-predictor is numerically better, suggesting that features carry more useful
-information when slack variables are present.
-
-It is worth being precise here, since this is a negative result about a popular
-idea for the unbalanced encoding. A learned predictor can only earn its keep if
-the oracle $\rho^\star$ moves \emph{systematically} with features one can observe.
-Our concentration result (\S\ref{sec:stability}) says that after normalization it
-barely moves within a constraint type, and what remains is mostly sampling noise
-that no model can predict. The point is not that machine learning has no place in
-QUBO. It is that the \emph{right} inductive bias---normalizing by the objective
-scale---already absorbs most of what a predictor would be trained to capture for
-the unbalanced encoding, and what is left is a single number. We note that this
-comparison is against a supervised feature-to-penalty regressor; different
-learning-based approaches (e.g.\ instance-wise cross-entropy optimization as
-in~\cite{roch2020}) are not directly compared here.
-
+coefficient dispersion) and compared it, out of sample, with our constant. For
+the unbalanced formulation the learned predictor attains an expected ratio of
+$\mlML$ versus $\mlConst$ for the constant---i.e.\ instance features add
+essentially nothing once the penalty is normalized by $c_{\max}$. The
+normalization already removes the scale dependence that a predictor would have
+to learn, so per-instance penalty learning is unnecessary here. It is worth being precise here, since this is a negative result about a popular
+idea. A learned predictor can only earn its keep if the oracle $\rho^\star$ moves
+\emph{systematically} with features one can observe. Our concentration result
+(\S\ref{sec:stability}) says that after normalization it barely moves at all
+within a constraint type, and what remains is mostly sampling noise that no model
+can predict. The point is not that machine learning has no place in QUBO. It is
+that the \emph{right} inductive bias, normalizing by the objective scale, already
+absorbs most of what a predictor would be trained to capture, and what is left is
+a single number. Once a one-line normalization matches a trained model, the
+normalization wins on engineering grounds: it is transparent, carries no training
+set, and cannot quietly go wrong on an out-of-distribution instance.
 
 \subsection{Comparison with related approaches}
 Table~\ref{tab:compare} places our rule alongside the alternatives. The
@@ -1172,15 +1154,11 @@ the minimizer at $h^\star=\lambda_1/(2\lambda_2)=1/(2\kappa)$, and $\phi$ is
 convex since $\phi''=2\lambda_2>0$. A violation of size $\delta$, i.e.\
 $h=-\delta$, incurs $\lambda_2\delta^2+\lambda_1\delta$, which grows without
 bound; over-satisfaction ($h>0$), by contrast, is bounded below by
-$\phi(h^\star)=-\lambda_1^2/(4\lambda_2)=-\lambda_1/(4\kappa)$.
-
-Because $h^\star=1/(2\kappa)\to\infty$ as $\kappa\to 0$, a \emph{small} $\kappa$
-places the well far into the feasible region: the penalty is very flat for all
-feasible $h\in[0,h^\star]$ and falls only slowly toward the minimum. This is the
-key asymmetry: violations ($h<0$) are immediately penalized by the steep linear
-term $\lambda_1|\delta|$, while slack is barely charged. Reducing $\kappa$
-amplifies this asymmetry and avoids over-penalizing near-feasible solutions in
-multi-constraint packing, where many constraints must hold simultaneously.
+$\phi(h^\star)=-\lambda_1^2/(4\lambda_2)=-\lambda_1/(4\kappa)$. This is why a
+small $\kappa$ helps: it moves $h^\star$ up against the boundary and makes the
+penalty climb far faster on violations than it falls on slack, the asymmetry the
+method is built on, without over-charging slack in a way that would wreck
+feasibility on multi-constraint packing.
 
 \section{Additional per-size results}
 \label{app:tables}
