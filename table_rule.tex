@@ -1,0 +1,15 @@
+\begin{table*}[t]\centering\small
+\caption{Out-of-sample validation of the normalized penalty rule. \emph{Retention} is rule/oracle expected ratio. The rule is fitted where it is not tested.}\label{tab:rule}
+\begin{tabular}{llccccc}\toprule
+Scenario & Form. & $\hat\rho$ & Rule & Oracle & Retention\\\midrule
+Type hold-out (packing) & slack & 0.05 & 0.601 & 0.648 & 93\%\\
+Type hold-out (covering) & slack & 1 & 0.436 & 0.497 & 88\%\\
+Type hold-out (packing) & unbalanced & 0.1 & 0.926 & 0.964 & 96\%\\
+Type hold-out (covering) & unbalanced & 0.2 & 0.193 & 0.424 & 45\%\\
+Cross-solver (SA) & slack & 1 & 0.535 & 0.641 & 83\%\\
+Cross-solver (Tabu) & slack & 1 & 0.770 & 0.828 & 93\%\\
+Cross-solver (SD) & slack & 1 & 0.452 & 0.508 & 89\%\\
+Cross-solver (SA) & unbalanced & 0.2 & 0.624 & 0.757 & 83\%\\
+Cross-solver (Tabu) & unbalanced & 0.2 & 0.646 & 0.762 & 85\%\\
+Cross-solver (SD) & unbalanced & 0.2 & 0.566 & 0.713 & 79\%\\
+\bottomrule\end{tabular}\end{table*}

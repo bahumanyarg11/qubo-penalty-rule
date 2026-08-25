@@ -1,0 +1,9 @@
+\begin{table}[t]\centering\small
+\caption{The normalized rule improves the \emph{library's own} inequality encoder (Ocean \texttt{add\_linear\_inequality\_constraint}). Mean expected ratio when the Lagrange multiplier is set by our rule ($\lambda{=}\hat\rho\,c_{\max}$) vs.\ the textbook ($\rho{=}1$) and large-penalty ($\rho{=}10$) heuristics; \emph{Ret.} is rule/oracle.}\label{tab:baseline}
+\begin{tabular}{llccccc}\toprule
+Encoding & Type & $\hat\rho$ & Rule & $\rho{=}1$ & $\rho{=}10$ & Ret.\\\midrule
+slack & packing & 0.05 & \textbf{0.593} & 0.524 & 0.499 & 94\%\\
+slack & covering & 1 & \textbf{0.518} & 0.518 & 0.389 & 95\%\\
+unbalanced & packing & 0.1 & \textbf{0.919} & 0.710 & 0.576 & 95\%\\
+unbalanced & covering & 0.2 & \textbf{0.316} & 0.225 & 0.217 & 74\%\\
+\bottomrule\end{tabular}\end{table}

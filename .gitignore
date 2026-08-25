@@ -1,5 +1,8 @@
 __pycache__/
 *.pyc
+*.aux
+*.log
+*.out
 paper/*.aux
 paper/*.log
 paper/*.out
