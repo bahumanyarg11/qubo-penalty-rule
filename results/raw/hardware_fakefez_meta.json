@@ -1,0 +1,10 @@
+{
+  "backend": "fake_fez",
+  "snapshot": "2025-02-26 15:16:25-05:00",
+  "backend_version": "1.2.8",
+  "shots": 4096,
+  "transpiler": {
+    "optimization_level": 3,
+    "seed_transpiler": 7
+  }
+}

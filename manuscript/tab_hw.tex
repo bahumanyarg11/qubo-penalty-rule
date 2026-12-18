@@ -1,0 +1,20 @@
+\begin{table}[t]\centering\small
+\caption{Physical cost and device-model performance on the \texttt{ibm\_fez} calibration snapshot (2025-02-26). Circuits ($p=2$) are transpiled to the heavy-hex CZ-native device (optimization level 3, fixed seed) and sampled (4096 shots) with the backend's noise model. Top: unbalanced circuits at the frozen $\hat\mu$. Bottom: slack versus unbalanced at their own calibrated $\hat\mu$. Log.\ $ZZ$: logical interactions; Phys.\ 2q: native two-qubit gates after routing.}\label{tab:hw}
+\begin{tabular}{lccccccc}\toprule
+Circuit & Qubits & Log.\ $ZZ$ & Phys.\ 2q & Depth & 2q depth & Ideal & Noisy\\\midrule
+KP ($n{=}6$) & 6 & 30 & 109 & 250 & 83 & 0.604 & 0.538\\
+KP ($n{=}8$) & 8 & 56 & 220 & 395 & 131 & 0.498 & 0.434\\
+KP ($n{=}10$) & 10 & 90 & 350 & 523 & 177 & 0.469 & 0.401\\
+MKP ($n{=}8$) & 8 & 56 & 220 & 394 & 131 & 0.333 & 0.291\\
+SC ($n{=}8$) & 8 & 50 & 210 & 357 & 125 & 0.098 & 0.124\\
+VC ($n{=}8$) & 8 & 12 & 31 & 91 & 25 & 0.607 & 0.571\\
+\midrule
+KP ($n{=}5$, \#0) slack. & 10 & 90 & 350 & 526 & 177 & 0.482 & 0.427\\
+KP ($n{=}5$, \#0) unbal. & 5 & 20 & 68 & 194 & 61 & 0.508 & 0.487\\
+KP ($n{=}5$, \#1) slack. & 11 & 110 & 443 & 635 & 220 & 0.443 & 0.390\\
+KP ($n{=}5$, \#1) unbal. & 5 & 20 & 68 & 197 & 61 & 0.561 & 0.525\\
+KP ($n{=}5$, \#2) slack. & 9 & 72 & 271 & 424 & 141 & 0.406 & 0.372\\
+KP ($n{=}5$, \#2) unbal. & 5 & 20 & 68 & 195 & 61 & 0.634 & 0.578\\
+KP ($n{=}5$, \#3) slack. & 11 & 110 & 443 & 635 & 220 & 0.314 & 0.268\\
+KP ($n{=}5$, \#3) unbal. & 5 & 20 & 68 & 197 & 61 & 0.409 & 0.381\\
+\bottomrule\end{tabular}\end{table}

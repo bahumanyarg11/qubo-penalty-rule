@@ -1,0 +1,9 @@
+\begin{table}[t]\centering\small
+\caption{Cross-solver transfer: retention (\%, 95\% bootstrap interval) of the SA-calibrated $\hat\mu$ on held-out instances solved by each solver, relative to that solver's own per-instance oracle.}\label{tab:cross}
+\begin{tabular}{lcccc}\toprule
+& \multicolumn{2}{c}{Packing} & \multicolumn{2}{c}{Covering}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Solver & Slack & Unbal. & Slack & Unbal.\\\midrule
+SA & 88 [84,91] & 95 [93,97] & 84 [79,88] & 94 [92,97]\\
+Tabu & 68 [58,77] & 94 [90,97] & 92 [87,95] & 98 [95,99]\\
+SD & 93 [91,95] & 97 [94,99] & 88 [80,94] & 98 [96,100]\\
+\bottomrule\end{tabular}\end{table}

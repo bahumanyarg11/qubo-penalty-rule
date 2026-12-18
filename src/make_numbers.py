@@ -1,315 +1,678 @@
-r"""Emit LaTeX macros and tables from the result CSVs into paper/.
+r"""Emit every number and table used by the manuscript from the result CSVs.
 
-Generates:
-  paper/numbers.tex     -- \def macros used inline in the manuscript
-  paper/table_rule.tex  -- rule-validation table (retention)
-  paper/table_form.tex  -- formulation comparison + variable counts
-Keeps the prose numerically consistent with the data with zero manual editing.
+Writes manuscript/numbers.tex (\newcommand macros) and manuscript/tab_*.tex.
+No value in the manuscript is typed by hand: each macro below is computed
+from results/raw/*.csv, and the manuscript only references the macros.
 """
 from __future__ import annotations
 
-from pathlib import Path
+import json
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "results" / "raw"
-PAPER = ROOT / "paper"
+import config as C
+
+OUT = C.MANUSCRIPT
+M: dict[str, str] = {}
+
+
+def put(name, value, fmt="{:.2f}"):
+    M[name] = value if isinstance(value, str) else fmt.format(value)
+
+
+def pct(x):
+    return f"{100 * x:.0f}"
 
 
 def g(df, **kw):
     m = np.ones(len(df), bool)
     for k, v in kw.items():
-        m &= (df[k] == v)
+        m &= (df[k] == v).to_numpy()
     return df[m]
 
 
-def main():
-    rule = pd.read_csv(RAW / "rule_eval.csv")
-    form = pd.read_csv(RAW / "stats_formulation.csv")
-    varc = pd.read_csv(RAW / "stats_varcount.csv")
-    main_df = pd.read_csv(RAW / "main.csv")
+def fmt_mu(x):
+    return f"{x:g}"
 
-    th = g(rule, scenario="type_holdout")
-    cs = g(rule, scenario="cross_solver")
-    pack_u = g(th, formulation="unbalanced", test="packing").iloc[0]
-    cov_s = g(th, formulation="slack", test="covering").iloc[0]
-    cross_u = g(cs, formulation="unbalanced")["retention"]
 
-    # per-problem expected ratio at the fitted (packing) rho_hat for unbalanced
-    def ratio_at_problem(prob, form_, rho):
-        d = g(main_df, problem=prob, formulation=form_)
-        grid = np.sort(d["rho"].unique())
-        r = grid[np.argmin(np.abs(grid - rho))]
-        return d[d.rho == r]["expected_ratio"].mean()
+def p_rel(p):
+    """p-value as a math relation for inline use: '=0.21', '<10^{-10}'."""
+    if not np.isfinite(p):
+        return "=\\text{n/a}"
+    if p < 1e-10:
+        return "<10^{-10}"
+    e = int(np.floor(np.log10(p)))
+    return f"={p / 10 ** e:.1f}\\times10^{{{e}}}" if p < 1e-3 else f"={p:.3f}"
 
-    kp = ratio_at_problem("KP", "unbalanced", 0.1)
-    mkp = ratio_at_problem("MKP", "unbalanced", 0.1)
-    sc = ratio_at_problem("SC", "slack", 1.0)
 
-    vr = varc["reduction_pct"]
-    macros = {
-        "rhohatU": "0.1",
-        "rhohatS": "1",
-        "rhohatPackS": f"{g(th, formulation='slack', test='packing').iloc[0]['rho_hat']:g}",
-        "kpRatioU": f"{kp:.2f}",
-        "mkpRatioU": f"{mkp:.2f}",
-        "scRatioS": f"{sc:.2f}",
-        "scRatioU": f"{ratio_at_problem('SC','unbalanced',0.2):.2f}",
-        "lopoRetU": f"{pack_u['retention']:.2f}",
-        "covRetS": f"{cov_s['retention']:.2f}",
-        "crossRetU": f"{cross_u.min():.2f}",
-        "crossRetUmax": f"{cross_u.max():.2f}",
-        "varRedMin": f"{vr.min():.0f}",
-        "varRedMax": f"{vr.max():.0f}",
-        "packDefaultOneU": f"{pack_u['default1_ratio']:.2f}",
-        "improveKP": f"{g(form, problem='KP').iloc[0]['improve_pts']:.2f}",
-        "improveMKP": f"{g(form, problem='MKP').iloc[0]['improve_pts']:.2f}",
-    }
-    # ---- QAOA macros (if the QAOA experiments have been run) ----
-    qt = RAW / "qaoa_transfer.csv"
-    if qt.exists():
-        t = pd.read_csv(qt)
-        c = pd.read_csv(RAW / "qaoa_circuit.csv")
-        retentions = []
-        for prob in ["KP", "MKP", "SC"]:
-            gg = t[t.problem == prob].groupby("rho")["qaoa_expected_ratio"].mean()
-            rho_hat = 0.1 if prob in ("KP", "MKP") else 0.5
-            retentions.append(gg.loc[rho_hat] / gg.max())
-        # resource savings at largest n per problem
-        def sav(prob, col):
-            nmax = c[c.problem == prob].n.max()
-            gg = c[(c.problem == prob) & (c.n == nmax)].groupby("formulation")[col].mean()
-            return 100 * (gg["slack"] - gg["unbalanced"]) / gg["slack"]
-        qubit_red = [sav(p, "qubits") for p in ["KP", "MKP", "SC"]]
-        zz_red = [sav(p, "zz_gates") for p in ["KP", "MKP", "SC"]]
-        macros.update({
-            "qaoaRetMin": f"{100*min(retentions):.0f}",
-            "qaoaQubitMin": f"{min(qubit_red):.0f}",
-            "qaoaQubitMax": f"{max(qubit_red):.0f}",
-            "qaoaGateMin": f"{min(zz_red):.0f}",
-            "qaoaGateMax": f"{max(zz_red):.0f}",
-            "mkpSlackQ": f"{c[(c.problem=='MKP')&(c.n==10)].groupby('formulation')['qubits'].mean()['slack']:.0f}",
-        })
+def p_str(p):
+    """p-value for a table cell (math mode, no leading '=')."""
+    r = p_rel(p)
+    return "$" + (r[1:] if r.startswith("=") else r) + "$"
 
-    # ---- scaling, noise, and ML-baseline macros ----
-    sc = RAW / "qaoa_scaling.csv"
-    if sc.exists():
-        s = pd.read_csv(sc)
-        s40 = s[s.n == 40].groupby(["problem", "formulation"])["qubits"].mean()
-        macros["scaleSCslackQ"] = f"{s40[('SC','slack')]:.0f}"
-        macros["scaleSCred"] = f"{100*(s40[('SC','slack')]-s40[('SC','unbalanced')])/s40[('SC','slack')]:.0f}"
-    nz = RAW / "qaoa_noise.csv"
-    if nz.exists():
-        d = pd.read_csv(nz); d = d[d.n == d.n.max()]
-        d["F"] = (1 - d.eps) ** d.zz_gates * (1 - d.eps / 10) ** d.qubits
-        f01 = d[d.eps == 0.01].groupby("formulation")["F"].mean()
-        macros["noiseFidSlack"] = f"{f01['slack']:.2f}"
-        macros["noiseFidUnb"] = f"{f01['unbalanced']:.2f}"
-    ml = RAW / "ml_baseline.csv"
-    if ml.exists():
-        m = pd.read_csv(ml).set_index("formulation").loc["unbalanced"]
-        macros["mlConst"] = f"{m['constant']:.3f}"
-        macros["mlML"] = f"{m['ml']:.3f}"
-    # QAOA significance: paired Wilcoxon (unbalanced vs slack expected ratio)
-    qd = RAW / "qaoa_depth.csv"
-    if qd.exists():
-        from scipy import stats as _st
-        d = pd.read_csv(qd)
-        piv = d.pivot_table(index=["n", "instance", "p"], columns="formulation",
-                            values="qaoa_expected_ratio")
-        piv = piv.dropna()
-        try:
-            _, pw = _st.wilcoxon(piv["unbalanced"], piv["slack"])
-            macros["qaoaWilcoxonP"] = ("<10^{-3}" if pw < 1e-3
-                                       else f"={pw:.3f}")
-        except ValueError:
-            pass
-    # exact-penalty bound: rho=1 (B=c_max) is the tightened Lucas bound for KP;
-    # our rho_hat is well below it.
-    macros["boundFactorU"] = "10"   # rho=1 vs rho_hat=0.1 (unbalanced packing)
-    # spectral-gap macros
-    sg = RAW / "spectral_gap.csv"
-    if sg.exists():
-        d = pd.read_csv(sg)
-        u = d[d.formulation == "unbalanced"]
-        gk = u[u.problem == "KP"].groupby("rho")["rel_gap"].mean()
-        macros["gapDropU"] = f"{gk.loc[0.1]/gk.loc[1.0]:.0f}"      # rho_hat vs rho=1
-        macros["gapCollapse"] = f"{gk.loc[0.02]/gk.loc[5.0]:.0f}"  # full sweep
-        k5 = d[(d.problem == "KP") & (d.n == 5)]
-        gs = k5[k5.formulation == "slack"]["rel_gap"].mean()
-        gu = k5[k5.formulation == "unbalanced"]["rel_gap"].mean()
-        macros["gapUnbVsSlack"] = f"{gu/gs:.0f}"
 
-    # ---- library-encoder baseline macros (Ocean add_linear_inequality_...) --
-    bl = RAW / "baseline_summary.csv"
-    if bl.exists():
-        b = pd.read_csv(bl)
-        up = b[(b.method == "unbalanced") & (b.ctype == "packing")].iloc[0]
-        macros["oceanRuleUnbPack"] = f"{up['rule_ratio']:.2f}"
-        macros["oceanTextUnbPack"] = f"{up['textbook1_ratio']:.2f}"
-        macros["oceanLargeUnbPack"] = f"{up['large10_ratio']:.2f}"
-        macros["oceanRetMin"] = f"{100*b['rule_retention'].min():.0f}"
-        macros["oceanRetMax"] = f"{100*b['rule_retention'].max():.0f}"
-        macros["oceanRetMean"] = f"{100*b['rule_retention'].mean():.0f}"
-        # mean gain (percentage points) of the rule over each heuristic
-        macros["oceanGainText"] = f"{100*(b['rule_ratio']-b['textbook1_ratio']).mean():.0f}"
-        macros["oceanGainLarge"] = f"{100*(b['rule_ratio']-b['large10_ratio']).mean():.0f}"
+def write(name, text):
+    (OUT / name).write_text(text)
+    print(f"  wrote manuscript/{name}")
 
-    # ---- large-n size-invariance macros (n=40,50) ----
-    ln = RAW / "large_n.csv"
-    if ln.exists():
-        d = pd.read_csv(ln)
-        keys = ["problem", "n", "instance"]
-        recs = []
-        for (prob, n), gg in d.groupby(["problem", "n"]):
-            orc = gg.loc[gg.groupby(keys)["expected_ratio"].idxmax()]["expected_ratio"].mean()
-            rule = gg[gg.is_rho_hat]["expected_ratio"].mean()
-            recs.append({"problem": prob, "n": n, "ret": rule / orc if orc > 0 else np.nan})
-        rdf = pd.DataFrame(recs)
-        pack = rdf[rdf.problem.isin(["KP", "MKP"])]["ret"]
-        macros["largeNPackRetMin"] = f"{100*pack.min():.0f}"
-        macros["largeNSCRet"] = f"{100*rdf[(rdf.problem=='SC')&(rdf.n==50)]['ret'].iloc[0]:.0f}"
-        macros["largeNmax"] = f"{int(rdf.n.max())}"
 
-    # ---- real IBM hardware macros ----
-    hw = RAW / "hardware_ibm.csv"
-    if hw.exists():
-        d = pd.read_csv(hw)
-        macros["ibmBackend"] = str(d["backend"].iloc[0]).replace("_", "\\_")
-        macros["ibmShots"] = f"{int(d['shots'].iloc[0])}"
-        macros["ibmNproblems"] = f"{len(d)}"
-        macros["ibmMaxQubits"] = f"{int(d['qubits'].max())}"
-        # best real-hardware feasibility and its instance
-        best = d.loc[d["hw_feasibility"].idxmax()]
-        macros["ibmBestFeas"] = f"{best['hw_feasibility']:.2f}"
-        macros["ibmBestProblem"] = f"{best['problem']} ($n{{=}}{int(best['n'])}$)"
-        macros["ibmBestIdealFeas"] = f"{best['ideal_feasibility']:.2f}"
-        # mean absolute gap device-vs-ideal (feasibility), Pearson correlation
-        gap = float(np.mean(np.abs(d["hw_feasibility"] - d["ideal_feasibility"])))
-        macros["ibmMeanFeasGap"] = f"{gap:.2f}"
-        if len(d) > 1 and d["ideal_feasibility"].std() > 0:
-            r = float(np.corrcoef(d["ideal_feasibility"], d["hw_feasibility"])[0, 1])
-            macros["ibmFeasCorr"] = f"{r:.2f}"
+# ---------------------------------------------------------------------------
+def calibration_block():
+    cal = C.load_calibration()
+    put("kappaHat", fmt_mu(cal["kappa"]))
+    put("hStar", fmt_mu(1 / (2 * cal["kappa"])))
+    for form, f in (("slack", "S"), ("unbalanced", "U")):
+        for ct, t in (("packing", "Pack"), ("covering", "Cov")):
+            put(f"mu{f}{t}", fmt_mu(cal["mu"][f"{form}|{ct}"]))
+    for ct, t in (("packing", "Pack"), ("covering", "Cov")):
+        put(f"jointKappa{t}", fmt_mu(cal["joint"][ct]["kappa"]))
+        put(f"jointMu{t}", fmt_mu(cal["joint"][ct]["mu"]))
+    put("nMu", str(len(C.MUS))); put("nKappa", str(len(C.KAPPAS)))
+    put("muMin", fmt_mu(min(C.MUS))); put("muMax", fmt_mu(max(C.MUS)))
+    put("kappaList", ", ".join(fmt_mu(k) for k in C.KAPPAS))
+    put("muList", ", ".join(fmt_mu(m) for m in C.MUS))
+    put("nTrain", str(C.N_TRAIN)); put("nTest", str(C.N_INSTANCES - C.N_TRAIN))
+    main = pd.read_csv(C.RAW / "main.csv")
+    put("nSolves", f"{len(main):,}".replace(",", "{,}"))
+    return cal
 
-    with open(PAPER / "numbers.tex", "w") as f:
-        for k, v in macros.items():
-            f.write(f"\\def\\{k}{{{v}}}\n")
 
-    # ---- table_baseline.tex (library-encoder baseline) ----
-    if bl.exists():
-        with open(PAPER / "table_baseline.tex", "w") as f:
-            f.write("\\begin{table}[t]\\centering\\small\n")
-            f.write("\\caption{The normalized rule improves the \\emph{library's "
-                    "own} inequality encoder (Ocean "
-                    "\\texttt{add\\_linear\\_inequality\\_constraint}). Mean "
-                    "expected ratio when the Lagrange multiplier is set by our "
-                    "rule ($\\lambda{=}\\hat\\rho\\,c_{\\max}$) vs.\\ the textbook "
-                    "($\\rho{=}1$) and large-penalty ($\\rho{=}10$) heuristics; "
-                    "\\emph{Ret.} is rule/oracle.}\\label{tab:baseline}\n")
-            f.write("\\begin{tabular}{llccccc}\\toprule\n")
-            f.write("Encoding & Type & $\\hat\\rho$ & Rule & $\\rho{=}1$ & "
-                    "$\\rho{=}10$ & Ret.\\\\\\midrule\n")
-            for _, r in b.iterrows():
-                f.write(f"{r['method']} & {r['ctype']} & {r['rho_hat']:g} & "
-                        f"\\textbf{{{r['rule_ratio']:.3f}}} & "
-                        f"{r['textbook1_ratio']:.3f} & {r['large10_ratio']:.3f} & "
-                        f"{100*r['rule_retention']:.0f}\\%\\\\\n")
-            f.write("\\bottomrule\\end{tabular}\\end{table}\n")
+def rule_block(cal):
+    re = pd.read_csv(C.RAW / "rule_eval.csv")
+    hf = g(re, scenario="heldout_family")
+    ht = g(re, scenario="heldout_type")
+    lo = g(re, scenario="lofo")
+    gl = g(re, scenario="global")
+    for form, f in (("slack", "S"), ("unbalanced", "U")):
+        for ct, t in (("packing", "Pack"), ("covering", "Cov")):
+            r = g(ht, formulation=form, test=ct).iloc[0]
+            put(f"ret{f}{t}", pct(r.retention))
+            put(f"ret{f}{t}Lo", pct(r.ret_lo)); put(f"ret{f}{t}Hi", pct(r.ret_hi))
+            put(f"er{f}{t}", r.rule_ratio)
+            r = g(gl, formulation=form, test=ct).iloc[0]
+            put(f"glob{f}{t}", pct(r.retention))
+        h = g(hf, formulation=form)
+        put(f"ret{f}FamMin", pct(h.retention.min()))
+        put(f"ret{f}FamMax", pct(h.retention.max()))
+        l = g(lo, formulation=form)
+        put(f"lofo{f}Min", pct(l.retention.min()))
+        put(f"lofo{f}Max", pct(l.retention.max()))
+        put(f"globMu{f}", fmt_mu(g(gl, formulation=form).iloc[0].mu_hat))
+    u = g(hf, formulation="unbalanced")
+    put("jointRetUMin", pct(u.joint_retention.min()))
+    put("jointRetUMax", pct(u.joint_retention.max()))
+    cs = g(re, scenario="cross_solver")
+    if len(cs):
+        for form, f in (("slack", "S"), ("unbalanced", "U")):
+            c = cs[(cs.formulation == form) & ~cs.test.str.startswith("SA")]
+            put(f"cross{f}Min", pct(c.retention.min()))
+            put(f"cross{f}Max", pct(c.retention.max()))
 
-    # ---- table_rule.tex ----
+    # table: held-out + LOFO per family, both encodings
     rows = []
-    for _, r in th.iterrows():
-        rows.append((f"Type hold-out ({r['test']})", r["formulation"],
-                     f"{r['rho_hat']:g}", f"{r['rule_ratio']:.3f}",
-                     f"{r['oracle_ratio']:.3f}", f"{100*r['retention']:.0f}\\%"))
-    for _, r in cs.iterrows():
-        rows.append((f"Cross-solver ({r['test']})", r["formulation"],
-                     f"{r['rho_hat']:g}", f"{r['rule_ratio']:.3f}",
-                     f"{r['oracle_ratio']:.3f}", f"{100*r['retention']:.0f}\\%"))
-    with open(PAPER / "table_rule.tex", "w") as f:
-        f.write("\\begin{table*}[t]\\centering\\small\n")
-        f.write("\\caption{Out-of-sample validation of the normalized penalty "
-                "rule. \\emph{Retention} is rule/oracle expected ratio. The rule "
-                "is fitted where it is not tested.}\\label{tab:rule}\n")
-        f.write("\\begin{tabular}{llccccc}\\toprule\n")
-        f.write("Scenario & Form. & $\\hat\\rho$ & Rule & Oracle & Retention\\\\\\midrule\n")
-        for row in rows:
-            f.write(" & ".join(row) + "\\\\\n")
-        f.write("\\bottomrule\\end{tabular}\\end{table*}\n")
+    for fam in C.FAMILIES:
+        cells = [fam, C.CTYPE[fam]]
+        for form in C.FORMS:
+            h = g(hf, formulation=form, test=fam).iloc[0]
+            l = g(lo, formulation=form, test=fam).iloc[0]
+            cells += [fmt_mu(h.mu_hat), f"{h.rule_ratio:.3f}",
+                      f"{h.oracle_ratio:.3f}",
+                      f"{pct(h.retention)} [{pct(h.ret_lo)},{pct(h.ret_hi)}]",
+                      f"{pct(l.retention)}"]
+        rows.append(" & ".join(cells) + r"\\")
+    tex = (r"\begin{table*}[t]\centering\small" "\n"
+           r"\caption{Held-out evaluation with the frozen calibration "
+           r"($\hat\kappa=" + M["kappaHat"] + r"$). For each family and encoding: "
+           r"the per-type $\hat\mu$, the mean held-out expected ratio of the "
+           r"frozen rule and of the per-instance oracle (best grid $\mu$), "
+           r"retention with a 95\% bootstrap interval, and retention when the "
+           r"calibration is refitted without any data from the test family "
+           r"(LOFO). " + M["nTest"] + r" held-out instances per size, five sizes.}"
+           "\n" r"\label{tab:heldout}" "\n"
+           r"\begin{tabular}{ll ccccc ccccc}\toprule" "\n"
+           r"& & \multicolumn{5}{c}{Slack} & \multicolumn{5}{c}{Unbalanced}\\"
+           r"\cmidrule(lr){3-7}\cmidrule(lr){8-12}" "\n"
+           r"Family & Type & $\hat\mu$ & Rule & Oracle & Ret.\ (\%) & LOFO "
+           r"& $\hat\mu$ & Rule & Oracle & Ret.\ (\%) & LOFO\\\midrule" "\n"
+           + "\n".join(rows) + "\n" r"\bottomrule\end{tabular}\end{table*}" "\n")
+    write("tab_heldout.tex", tex)
 
-    # ---- table_form.tex ----
-    fm = form.set_index("problem")
-    vc = varc.set_index("problem")
-    with open(PAPER / "table_form.tex", "w") as f:
-        f.write("\\begin{table*}[t]\\centering\\small\n")
-        f.write("\\caption{Unbalanced vs.\\ slack at each $\\hat\\rho$ "
-                "(paired by instance, $n_{\\text{pairs}}=100$). Expected ratio "
-                "(mean), paired Wilcoxon $p$, Cliff's $\\delta$, and QUBO "
-                "variable reduction.}\\label{tab:form}\n")
-        f.write("\\begin{tabular}{lccccc}\\toprule\n")
-        f.write("Problem & Slack & Unbalanced & Wilcoxon $p$ & Cliff's $\\delta$ "
-                "& Var.\\ red.\\\\\\midrule\n")
-        for prob in ["KP", "MKP", "SC"]:
-            r = fm.loc[prob]
-            pval = r["wilcoxon_p"]
-            ps = f"$<10^{{-15}}$" if pval < 1e-15 else f"{pval:.1e}"
-            f.write(f"{prob} & {r['slack_mean']:.3f} & {r['unb_mean']:.3f} & "
-                    f"{ps} & {r['cliffs_delta']:.2f} ({r['effect']}) & "
-                    f"{vc.loc[prob,'reduction_pct']:.0f}\\%\\\\\n")
-        f.write("\\bottomrule\\end{tabular}\\end{table*}\n")
+    if len(cs):
+        cs = cs.copy()
+        cs[["solver", "ctype"]] = cs.test.str.split("|", expand=True)
+        rows = []
+        for solver in ["SA", "Tabu", "SD"]:
+            cells = [solver]
+            for ct in ["packing", "covering"]:
+                for form in C.FORMS:
+                    r = cs[(cs.solver == solver) & (cs.ctype == ct)
+                           & (cs.formulation == form)].iloc[0]
+                    cells.append(f"{pct(r.retention)} [{pct(r.ret_lo)},{pct(r.ret_hi)}]")
+            rows.append(" & ".join(cells) + r"\\")
+        tex = (r"\begin{table}[t]\centering\small" "\n"
+               r"\caption{Cross-solver transfer: retention (\%, 95\% bootstrap "
+               r"interval) of the SA-calibrated $\hat\mu$ on held-out instances "
+               r"solved by each solver, relative to that solver's own "
+               r"per-instance oracle.}\label{tab:cross}" "\n"
+               r"\begin{tabular}{lcccc}\toprule" "\n"
+               r"& \multicolumn{2}{c}{Packing} & \multicolumn{2}{c}{Covering}\\"
+               r"\cmidrule(lr){2-3}\cmidrule(lr){4-5}" "\n"
+               r"Solver & Slack & Unbal. & Slack & Unbal.\\\midrule" "\n"
+               + "\n".join(rows) + "\n" r"\bottomrule\end{tabular}\end{table}" "\n")
+        write("tab_cross.tex", tex)
 
-    # ---- table_qaoa.tex (resource savings) ----
-    if qt.exists():
-        with open(PAPER / "table_qaoa.tex", "w") as f:
-            f.write("\\begin{table}[t]\\centering\\small\n")
-            f.write("\\caption{QAOA circuit cost of slack vs.\\ unbalanced "
-                    "penalization at the largest simulated size per problem: "
-                    "qubits, two-qubit ($ZZ$) gates per cost layer, and "
-                    "cost-layer depth.}\\label{tab:qaoa}\n")
-            f.write("\\begin{tabular}{llccc}\\toprule\n")
-            f.write("Problem & Encoding & Qubits & $ZZ$ gates & Depth\\\\\\midrule\n")
-            for prob in ["KP", "MKP", "SC"]:
-                nmax = c[c.problem == prob].n.max()
-                gg = c[(c.problem == prob) & (c.n == nmax)].groupby("formulation")[
-                    ["qubits", "zz_gates", "cost_depth"]].mean()
-                f.write(f"\\multirow{{2}}{{*}}{{{prob} ($n{{=}}{nmax}$)}} "
-                        f"& slack & {gg.loc['slack','qubits']:.0f} & "
-                        f"{gg.loc['slack','zz_gates']:.0f} & {gg.loc['slack','cost_depth']:.0f}\\\\\n")
-                f.write(f"& unbalanced & {gg.loc['unbalanced','qubits']:.0f} & "
-                        f"{gg.loc['unbalanced','zz_gates']:.0f} & {gg.loc['unbalanced','cost_depth']:.0f}\\\\\n")
-                f.write("\\midrule\n")
-            f.write("\\bottomrule\\end{tabular}\\end{table}\n")
 
-    # ---- table_persize.tex (appendix: expected ratio at rho_hat by size) ----
-    def er_at(prob, form_, rho, n):
-        d = g(main_df, problem=prob, formulation=form_, n=n)
-        if not len(d):
-            return float("nan")
-        grid = np.sort(d["rho"].unique())
-        rr = grid[np.argmin(np.abs(grid - rho))]
-        return d[d.rho == rr]["expected_ratio"].mean()
-    sizes = sorted(main_df["n"].unique())
-    reco = {"KP": ("unbalanced", 0.1), "MKP": ("unbalanced", 0.1),
-            "SC": ("slack", 1.0)}
-    with open(PAPER / "table_persize.tex", "w") as f:
-        f.write("\\begin{table}[t]\\centering\\small\n")
-        f.write("\\caption{Expected approximation ratio at the fitted "
-                "$\\hat\\rho$ (recommended encoding per type), by problem and "
-                "size $n$.}\\label{tab:persize}\n")
-        f.write("\\begin{tabular}{l" + "c" * len(sizes) + "}\\toprule\n")
-        f.write("Problem & " + " & ".join(f"$n{{=}}{n}$" for n in sizes)
-                + "\\\\\\midrule\n")
-        for prob in ["KP", "MKP", "SC"]:
-            form_, rho = reco[prob]
-            vals = " & ".join(f"{er_at(prob, form_, rho, n):.3f}" for n in sizes)
-            f.write(f"{prob} ({form_}) & {vals}\\\\\n")
-        f.write("\\bottomrule\\end{tabular}\\end{table}\n")
+def bands_block():
+    b = pd.read_csv(C.RAW / "bands.csv")
+    for form, f in (("slack", "S"), ("unbalanced", "U")):
+        for ct, t in (("packing", "Pack"), ("covering", "Cov")):
+            r = g(b, formulation=form, group=ct).iloc[0]
+            put(f"band{f}{t}Lo", fmt_mu(r.b95_lo)); put(f"band{f}{t}Hi", fmt_mu(r.b95_hi))
+            put(f"band{f}{t}N", str(int(r.b95_n)))
+    v = pd.read_csv(C.RAW / "multiseed_variance.csv")
+    for form, f in (("slack", "S"), ("unbalanced", "U")):
+        d = g(v, formulation=form)
+        put(f"seedShare{f}Min", f"{d.seed_share_pct.min():.0f}")
+        put(f"seedShare{f}Max", f"{d.seed_share_pct.max():.0f}")
+        put(f"seedStable{f}Min", pct(d.frac_instances_seed_stable.min()))
+        put(f"seedStable{f}Max", pct(d.frac_instances_seed_stable.max()))
+    rows = []
+    mb = pd.read_csv(C.RAW / "multiseed_bands.csv")
+    for fam in C.FAMILIES:
+        cells = [fam]
+        for form in C.FORMS:
+            r = g(v, problem=fam, formulation=form).iloc[0]
+            bb = g(mb, problem=fam, formulation=form).iloc[0]
+            cells += [f"{r.seed_share_pct:.0f}", f"{r.instance_share_pct:.0f}",
+                      pct(r.frac_instances_seed_stable),
+                      f"[{fmt_mu(bb.b95_lo)}, {fmt_mu(bb.b95_hi)}]",
+                      f"{fmt_mu(bb.boot_modal_mu)} ({pct(bb.boot_modal_freq)}\\%)"]
+        rows.append(" & ".join(cells) + r"\\")
+    tex = (r"\begin{table*}[t]\centering\small" "\n"
+           r"\caption{Solver-seed versus instance uncertainty of the oracle "
+           r"multiplier (8 SA seeds per instance, $n\in\{10,20\}$, 8 held-out "
+           r"instances per size). Seed/Inst.: shares (\%) of "
+           r"$\mathrm{Var}(\log_{10}\mu^\star)$ from the law of total "
+           r"variance; Stable: share of instances whose argmax is identical for "
+           r"all seeds; $\mathcal B_{95}$: multipliers within 95\% of the "
+           r"seed-averaged peak; Boot.: modal fitted $\hat\mu$ (and its "
+           r"frequency) under 1000 bootstrap resamples of the seeds.}" "\n"
+           r"\label{tab:seeds}" "\n"
+           r"\begin{tabular}{l ccccc ccccc}\toprule" "\n"
+           r"& \multicolumn{5}{c}{Slack} & \multicolumn{5}{c}{Unbalanced}\\"
+           r"\cmidrule(lr){2-6}\cmidrule(lr){7-11}" "\n"
+           r"Family & Seed & Inst. & Stable & $\mathcal B_{95}$ & Boot. "
+           r"& Seed & Inst. & Stable & $\mathcal B_{95}$ & Boot.\\\midrule" "\n"
+           + "\n".join(rows) + "\n" r"\bottomrule\end{tabular}\end{table*}" "\n")
+    write("tab_seeds.tex", tex)
+    rf = C.RAW / "refine.csv"
+    if rf.exists():
+        d = pd.read_csv(rf)
+        d["l2"] = np.round(np.log2(d.rel), 2)
+        best = []
+        for (form, ct), gg in d.groupby(["formulation", "ctype"]):
+            cv = gg.groupby("l2")["expected_ratio"].mean()
+            best.append((form, ct, float(cv.idxmax()), cv.max() / cv.loc[0.0]))
+        gain = max(b[3] for b in best)
+        for form, ct, f_, t_ in (("unbalanced", "packing", "U", "Pack"),
+                                 ("unbalanced", "covering", "U", "Cov")):
+            gg = d[(d.formulation == form) & (d.ctype == ct)]
+            cv = gg.groupby("l2")["expected_ratio"].mean()
+            ok = cv[cv >= 0.95 * cv.max()].index
+            put(f"refBand{f_}{t_}Lo", f"{2 ** min(ok):.2g}")
+            put(f"refBand{f_}{t_}Hi", f"{2 ** max(ok):.2g}")
+        put("refineGainMax", f"{100 * (gain - 1):.1f}")
+        put("refineShiftMax", f"{max(abs(b[2]) for b in best):g}")
 
-    print("Wrote paper/numbers.tex, table_rule.tex, table_form.tex")
-    for k, v in macros.items():
-        print(f"  \\{k} = {v}")
+
+def kappa_block():
+    k = pd.read_csv(C.RAW / "kappa_sensitivity.csv")
+    rows = []
+    for kap in sorted(k.kappa.unique()):
+        cells = [fmt_mu(kap), f"{1 / (2 * kap):.3g}"]
+        for ct in ["packing", "covering"]:
+            r = k[(np.isclose(k.kappa, kap)) & (k.ctype == ct)].iloc[0]
+            cells += [fmt_mu(r.mu_hat), f"{r.rule_ratio:.3f}", pct(r.retention),
+                      f"{r.feasibility:.2f}"]
+        row = " & ".join(cells) + r"\\"
+        if np.isclose(kap, C.load_calibration()["kappa"]):
+            row = r"\rowstyle " + row
+        rows.append(row)
+    tex = (r"\begin{table}[t]\centering\small" "\n"
+           r"\caption{Joint $(\mu,\kappa)$ dependence of the unbalanced encoding. "
+           r"For each stabilizer $\kappa$ (row-normalized units; penalty minimum "
+           r"at $\tilde h^\star=1/2\kappa$), $\hat\mu(\kappa)$ is refitted on "
+           r"training instances and scored on held-out ones: expected ratio, "
+           r"retention of the joint $(\mu,\kappa)$ oracle, and feasibility. The "
+           r"frozen $\hat\kappa$ is the bold row.}\label{tab:kappa}" "\n"
+           r"\begin{tabular}{cc cccc cccc}\toprule" "\n"
+           r"& & \multicolumn{4}{c}{Packing (KP, MKP)} & "
+           r"\multicolumn{4}{c}{Covering (SC, WSC, VC)}\\"
+           r"\cmidrule(lr){3-6}\cmidrule(lr){7-10}" "\n"
+           r"$\kappa$ & $\tilde h^\star$ & $\hat\mu$ & Ratio & Ret.\% & Feas. "
+           r"& $\hat\mu$ & Ratio & Ret.\% & Feas.\\\midrule" "\n"
+           + "\n".join(rows).replace(r"\rowstyle ", "") + "\n"
+           r"\bottomrule\end{tabular}\end{table}" "\n")
+    # bold the calibrated row
+    kh = fmt_mu(C.load_calibration()["kappa"])
+    lines = tex.split("\n")
+    for i, ln in enumerate(lines):
+        if ln.startswith(f"{kh} & "):
+            lines[i] = " & ".join(r"\textbf{" + c.strip() + "}" for c in
+                                  ln[:-2].split("&")) + r"\\"
+    write("tab_kappa.tex", "\n".join(lines))
+    for ct, t in (("packing", "Pack"), ("covering", "Cov")):
+        r = k[(np.isclose(k.kappa, 0.03)) & (k.ctype == ct)].iloc[0]
+        put(f"oldKappaRet{t}", pct(r.retention))
+        put(f"oldKappaER{t}", r.rule_ratio)
+        rr = k[(np.isclose(k.kappa, C.load_calibration()["kappa"])) & (k.ctype == ct)].iloc[0]
+        put(f"kapRet{t}", pct(rr.retention))
+
+
+def invariance_block():
+    s = pd.read_csv(C.RAW / "invariance_summary.csv")
+    rows = []
+    drift = {}
+    for form in C.FORMS:
+        for norm in ["objective", "row"]:
+            for ct in ["packing", "covering"]:
+                d = g(s, formulation=form, normalization=norm, ctype=ct).sort_values("t")
+                vals = d.mu_hat.to_numpy()
+                drift[(form, norm, ct)] = vals.max() / vals.min()
+                lab = "objective only" if norm == "objective" else r"\textbf{row-normalized}"
+                cells = [form if (norm == "objective" and ct == "packing") else "",
+                         lab, ct] + [fmt_mu(v) for v in vals]
+                rows.append(" & ".join(cells) + r"\\")
+            if norm == "objective":
+                pass
+        rows.append(r"\midrule")
+    rows = rows[:-1]
+    tex = (r"\begin{table}[t]\centering\small" "\n"
+           r"\caption{Fitted $\hat\mu$ when every constraint row is rescaled "
+           r"$a_k,b_k\mapsto t a_k,t b_k$ (feasible set unchanged), refitted on "
+           r"training instances for each $t$. Objective-only normalization uses "
+           r"the raw residual ($\kappa=0.03$ as in the earlier formulation); "
+           r"row normalization uses $\tilde h$ and $\hat\kappa$.}"
+           r"\label{tab:invariance}" "\n"
+           r"\begin{tabular}{lllcccc}\toprule" "\n"
+           r"Encoding & Normalization & Type & $t{=}1$ & $t{=}2$ & $t{=}5$ & "
+           r"$t{=}10$\\\midrule" "\n" + "\n".join(rows) + "\n"
+           r"\bottomrule\end{tabular}\end{table}" "\n")
+    write("tab_invariance.tex", tex)
+    put("invDriftObj", f"{max(drift[(f, 'objective', c)] for f in C.FORMS for c in ['packing', 'covering']):.0f}")
+    fam_drift = []
+    for (form, norm, grp), gg in s.groupby(["formulation", "normalization", "ctype"]):
+        if norm == "objective" and grp in C.FAMILIES:
+            fam_drift.append(gg.mu_hat.max() / gg.mu_hat.min())
+    put("invDriftObjFam", f"{max(fam_drift):.0f}")
+    put("invDriftRowU", f"{max(drift[('unbalanced', 'row', c)] for c in ['packing', 'covering']):g}")
+    put("invDriftRowS", f"{max(drift[('slack', 'row', c)] for c in ['packing', 'covering']):g}")
+    fam_s = [gg.mu_hat.max() / gg.mu_hat.min() for (form, norm, grp), gg in
+             s.groupby(["formulation", "normalization", "ctype"])
+             if form == "slack" and norm == "row" and grp in C.FAMILIES]
+    put("invDriftRowSFam", f"{max(fam_s):g}")
+
+
+def encoding_block():
+    sf = pd.read_csv(C.RAW / "stats_formulation.csv")
+    vc = pd.read_csv(C.RAW / "stats_varcount.csv").set_index("problem")
+    cal_ = g(sf, regime="calibrated")
+    old = g(sf, regime="kappa0.03")
+    rows = []
+    for fam in C.FAMILIES:
+        a = g(cal_, problem=fam).iloc[0]
+        o = g(old, problem=fam).iloc[0]
+        rows.append(" & ".join([
+            fam, f"{a.slack_mean:.3f}", f"{a.unb_mean:.3f}",
+            f"{a.cliffs_delta:+.2f}", p_str(a.wilcoxon_p),
+            f"{o.unb_mean:.3f}", f"{o.cliffs_delta:+.2f}",
+            f"{vc.loc[fam, 'reduction_pct']:.0f}"]) + r"\\")
+    al = g(cal_, problem="All").iloc[0]
+    rows.append(r"\midrule" "\n" + " & ".join([
+        "All", f"{al.slack_mean:.3f}", f"{al.unb_mean:.3f}",
+        f"{al.cliffs_delta:+.2f}", p_str(al.wilcoxon_p), "", "", ""]) + r"\\")
+    tex = (r"\begin{table*}[t]\centering\small" "\n"
+           r"\caption{Held-out encoding comparison with all parameters frozen "
+           r"before evaluation. Mean expected ratio of slack (at its $\hat\mu$) "
+           r"and unbalanced (at $\hat\mu,\hat\kappa$), Cliff's $\delta$ "
+           r"(unbalanced vs.\ slack, $\delta>0$ favours unbalanced) and paired "
+           r"Wilcoxon $p$ over the " + str(int(al.n_pairs // 5)) +
+           r" held-out instances per family. The last three columns repeat the "
+           r"comparison with the stabilizer of the earlier formulation, "
+           r"$\kappa=0.03$ ($\mu$ refitted on training data), and give the "
+           r"variable reduction of the unbalanced encoding.}\label{tab:encoding}" "\n"
+           r"\begin{tabular}{l cccc cc c}\toprule" "\n"
+           r"& \multicolumn{4}{c}{Calibrated ($\hat\kappa=" + M["kappaHat"] +
+           r"$)} & \multicolumn{2}{c}{$\kappa=0.03$} & \\"
+           r"\cmidrule(lr){2-5}\cmidrule(lr){6-7}" "\n"
+           r"Family & Slack & Unbal. & $\delta$ & $p$ & Unbal. & $\delta$ & "
+           r"Var.\ red.\ (\%)\\\midrule" "\n" + "\n".join(rows) + "\n"
+           r"\bottomrule\end{tabular}\end{table*}" "\n")
+    write("tab_encoding.tex", tex)
+    put("varRedMin", f"{vc.reduction_pct.min():.0f}")
+    put("varRedMax", f"{vc.reduction_pct.max():.0f}")
+    put("encAllSlack", al.slack_mean, "{:.3f}")
+    put("encAllUnb", al.unb_mean, "{:.3f}")
+    put("encAllDelta", f"{al.cliffs_delta:+.2f}")
+    put("encDeltaMin", f"{cal_[cal_.problem != 'All'].cliffs_delta.min():+.2f}")
+    put("encDeltaMax", f"{cal_[cal_.problem != 'All'].cliffs_delta.max():+.2f}")
+    for fam in C.FAMILIES:
+        a = g(cal_, problem=fam).iloc[0]; o = g(old, problem=fam).iloc[0]
+        put(f"enc{fam}Slack", a.slack_mean, "{:.2f}")
+        put(f"enc{fam}Unb", a.unb_mean, "{:.2f}")
+        put(f"enc{fam}Delta", f"{a.cliffs_delta:+.2f}")
+        put(f"encOld{fam}Unb", o.unb_mean, "{:.2f}")
+        put(f"encOld{fam}Delta", f"{o.cliffs_delta:+.2f}")
+        put(f"enc{fam}SlackFeas", a.slack_feas, "{:.2f}")
+        put(f"enc{fam}UnbFeas", a.unb_feas, "{:.2f}")
+
+
+def ml_block():
+    m = pd.read_csv(C.RAW / "ml_baseline.csv").set_index("formulation")
+    for form, f in (("slack", "S"), ("unbalanced", "U")):
+        r = m.loc[form]
+        put(f"mlConst{f}", r.constant, "{:.3f}")
+        put(f"mlML{f}", r.ml, "{:.3f}")
+        put(f"mlOracle{f}", r.oracle, "{:.3f}")
+        put(f"mlP{f}", p_rel(r.wilcoxon_p))
+
+
+def ocean_block():
+    b = pd.read_csv(C.RAW / "baseline_summary.csv")
+    rows = []
+    for _, r in b.iterrows():
+        rows.append(" & ".join([r.method, r.ctype, fmt_mu(r.mu_hat),
+                                f"\\textbf{{{r.rule_ratio:.3f}}}",
+                                f"{r.raw1_ratio:.3f}", f"{r.raw10_ratio:.3f}",
+                                f"{r.oracle_ratio:.3f}", pct(r.rule_retention)])
+                    + r"\\")
+    tex = (r"\begin{table}[t]\centering\small" "\n"
+           r"\caption{The frozen calibration inside D-Wave Ocean's own "
+           r"inequality encoder (\texttt{add\_linear\_inequality\_constraint}) "
+           r"on held-out instances of all five families ($n\le20$). Rule: "
+           r"row-normalized multipliers from $(\hat\mu,\hat\kappa)$. Raw "
+           r"$c_{\max}$ / $10c_{\max}$: the Lagrange multiplier set to "
+           r"$c_{\max}$ or $10c_{\max}$ on the library's raw residual (unbalanced: "
+           r"$\lambda_2/\lambda_1=0.03$). Ret.: rule/oracle (\%).}"
+           r"\label{tab:ocean}" "\n"
+           r"\begin{tabular}{llcccccc}\toprule" "\n"
+           r"Enc. & Type & $\hat\mu$ & Rule & Raw $c_{\max}$ & Raw $10c_{\max}$ "
+           r"& Oracle & Ret.\\\midrule" "\n" + "\n".join(rows) + "\n"
+           r"\bottomrule\end{tabular}\end{table}" "\n")
+    write("tab_ocean.tex", tex)
+    put("oceanRetMin", pct(b.rule_retention.min()))
+    put("oceanRetMax", pct(b.rule_retention.max()))
+    put("oceanGainRawOne", f"{100 * (b.rule_ratio - b.raw1_ratio).mean():.0f}")
+    put("oceanGainRawTen", f"{100 * (b.rule_ratio - b.raw10_ratio).mean():.0f}")
+
+
+def large_n_block():
+    d = pd.read_csv(C.RAW / "large_n_summary.csv")
+    for form, f in (("slack", "S"), ("unbalanced", "U")):
+        x = g(d, formulation=form)
+        put(f"largeRet{f}Min", pct(x.retention.min()))
+        put(f"largeRet{f}Max", pct(x.retention.max()))
+        put(f"largeER{f}Min", x.rule_ratio.min())
+    put("largeNmax", str(int(d.n.max())))
+    for fam in C.FAMILIES:
+        x = g(d, problem=fam, formulation="unbalanced")
+        put(f"largeRet{fam}Min", pct(x.retention.min()))
+        put(f"largeER{fam}Min", x.rule_ratio.min()); put(f"largeER{fam}Max", x.rule_ratio.max())
+        y = g(d, problem=fam, formulation="slack")
+        put(f"largeERS{fam}Min", y.rule_ratio.min()); put(f"largeERS{fam}Max", y.rule_ratio.max())
+    k = C.RAW / "large_n_kappa.csv"
+    if k.exists():
+        kd = pd.read_csv(k)
+        best = (kd.groupby(["problem", "n", "kappa", "mu"])["expected_ratio"].mean()
+                  .groupby(["problem", "n", "kappa"]).max())
+        for fam in ["SC", "WSC"]:
+            for kap, t in ((0.3, "Low"), (1.0, "One")):
+                v = [best[(fam, n, kap)] for n in (40, 50)]
+                put(f"lk{fam}{t}Min", min(v)); put(f"lk{fam}{t}Max", max(v))
+
+
+def qaoa_block(cal):
+    t = pd.read_csv(C.RAW / "qaoa_transfer.csv")
+    rets, inband, widths = [], [], []
+    for fam in C.FAMILIES:
+        q = t[t.problem == fam].groupby("mu")["qaoa_expected_ratio"].mean()
+        mu = C.mu_hat(cal, "unbalanced", fam)
+        rets.append(q.loc[mu] / q.max())
+        band = q[q >= 0.95 * q.max()].index
+        inband.append(band.min() <= mu <= band.max())
+        widths.append(len(band))
+        put(f"qaoaRet{fam}", pct(q.loc[mu] / q.max()))
+        put(f"qaoaArg{fam}", fmt_mu(float(q.idxmax())))
+    put("qaoaRetMin", pct(min(rets))); put("qaoaRetMax", pct(max(rets)))
+    put("qaoaInBand", str(int(sum(inband))))
+    put("qaoaBandMin", str(min(widths))); put("qaoaBandMax", str(max(widths)))
+    sc = pd.read_csv(C.RAW / "qaoa_scaling.csv")
+    c = sc[sc.n == 10]
+
+    def red(col):
+        out = []
+        for fam in C.FAMILIES:
+            gg = c[c.problem == fam].groupby("formulation")[col].mean()
+            out.append(100 * (gg["slack"] - gg["unbalanced"]) / gg["slack"])
+        return out
+    for col, nm in (("qubits", "Qubit"), ("zz_gates", "Gate"), ("cost_depth", "Depth")):
+        r = red(col)
+        put(f"qaoa{nm}RedMin", f"{min(r):.0f}"); put(f"qaoa{nm}RedMax", f"{max(r):.0f}")
+    s40 = sc[sc.n == 40].groupby(["problem", "formulation"])["qubits"].mean()
+    put("scaleVCslackQ", f"{s40[('VC', 'slack')]:.0f}")
+    put("scaleSCslackQ", f"{s40[('SC', 'slack')]:.0f}")
+    rows = []
+    for fam in C.FAMILIES:
+        gg = c[c.problem == fam].groupby("formulation")[["qubits", "zz_gates", "cost_depth"]].mean()
+        rows.append(" & ".join([fam] + [f"{gg.loc[f, col]:.0f}" for col in
+                                       ["qubits", "zz_gates", "cost_depth"]
+                                       for f in C.FORMS]) + r"\\")
+    tex = (r"\begin{table}[t]\centering\small" "\n"
+           r"\caption{Logical QAOA resources at $n=10$ (mean over five "
+           r"instances): logical qubits, logical two-qubit ($ZZ$) interactions "
+           r"per cost layer, and idealized cost-layer depth (edge colouring of "
+           r"the interaction graph). These are not transpiled hardware counts; "
+           r"see Table~\ref{tab:hw} for those.}\label{tab:logical}" "\n"
+           r"\begin{tabular}{lcccccc}\toprule" "\n"
+           r"& \multicolumn{2}{c}{Qubits} & \multicolumn{2}{c}{$ZZ$ terms} & "
+           r"\multicolumn{2}{c}{Depth}\\"
+           r"\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}" "\n"
+           r"Family & Slack & Unbal. & Slack & Unbal. & Slack & Unbal.\\\midrule" "\n"
+           + "\n".join(rows) + "\n" r"\bottomrule\end{tabular}\end{table}" "\n")
+    write("tab_logical.tex", tex)
+    dd = pd.read_csv(C.RAW / "qaoa_depth.csv")
+    from scipy import stats as st
+    piv = dd.pivot_table(index=["n", "instance", "p"], columns="formulation",
+                         values="qaoa_expected_ratio").dropna()
+    put("qaoaDepthP", p_rel(st.wilcoxon(piv["unbalanced"], piv["slack"]).pvalue))
+    m = dd.groupby("formulation")["qaoa_expected_ratio"].mean()
+    put("qaoaDepthUnb", m["unbalanced"], "{:.3f}"); put("qaoaDepthSlack", m["slack"], "{:.3f}")
+    q = dd.groupby("formulation")["qubits"].mean()
+    put("qaoaDepthQU", f"{q['unbalanced']:.0f}"); put("qaoaDepthQS", f"{q['slack']:.0f}")
+    nz = pd.read_csv(C.RAW / "qaoa_noise.csv")
+    nz = nz[nz.n == nz.n.max()].copy()
+    nz["F"] = (1 - nz.eps) ** nz.zz_gates * (1 - nz.eps / 10) ** nz.qubits
+    f01 = nz[nz.eps == 0.01].groupby("formulation")["F"].mean()
+    put("noiseFidSlack", f01["slack"]); put("noiseFidUnb", f01["unbalanced"])
+    put("noiseRatio", f01["unbalanced"] / f01["slack"], "{:.1f}")
+
+
+def gap_block(cal):
+    d = pd.read_csv(C.RAW / "spectral_gap.csv")
+    u = d[(d.formulation == "unbalanced") & ~((d.problem == "KP") & (d.n == 5))]
+    spread, mono = [], []
+    for fam in C.FAMILIES:
+        gg = u[u.problem == fam].groupby("mu")["gap_refined"].mean()
+        spread.append(gg.max() / gg.min())
+        if fam != "VC":
+            mono.append(gg.iloc[0] / gg.iloc[-1])
+    put("gapSpreadMin", f"{min(spread):.1f}"); put("gapSpreadMax", f"{max(spread):.1f}")
+    put("gapDropMin", f"{min(mono):.1f}"); put("gapDropMax", f"{max(mono):.1f}")
+    vc = u[u.problem == "VC"].groupby("mu")["gap_refined"].mean()
+    put("gapVCargmin", fmt_mu(float(vc.idxmin())))
+    k5 = d[(d.problem == "KP") & (d.n == 5)]
+    gs = k5[k5.formulation == "slack"].groupby("mu")["gap_refined"].mean()
+    gu = k5[k5.formulation == "unbalanced"].groupby("mu")["gap_refined"].mean()
+    r = gu / gs
+    put("gapUnbVsSlackMin", f"{r.min():.1f}"); put("gapUnbVsSlackMax", f"{r.max():.1f}")
+    cross = r[r < 1].index
+    put("gapCross", fmt_mu(float(cross.min())) if len(cross) else "--")
+    put("gapCalRatio", f"{gu.loc[C.mu_hat(cal, 'unbalanced', 'KP')] / gs.loc[C.mu_hat(cal, 'slack', 'KP')]:.1f}")
+    conv = {k: ((d[f"gap_grid{k}"] / d.gap_refined) - 1) for k in [21, 101, 201]}
+    put("gapConvA", f"{100 * conv[21].max():.0f}")
+    put("gapConvB", f"{100 * conv[101].max():.1f}")
+    put("gapConvC", f"{100 * conv[201].max():.1f}")
+
+
+def hardware_block():
+    """ibm_fez calibration-snapshot sweep (+ encoding comparison) and the
+    earlier real-device run (objective-only Hamiltonian)."""
+    import json as _json
+    sw = C.RAW / "hardware_fakefez_sweep.csv"
+    if sw.exists():
+        d = pd.read_csv(sw)
+        meta = _json.loads((C.RAW / "hardware_fakefez_meta.json").read_text())
+        put("fakeSnapshot", meta["snapshot"][:10])
+        put("fakeShots", str(int(d.shots.iloc[0])))
+        put("fakeNinst", str(d.groupby(["problem", "n"]).ngroups))
+        put("fakeNcirc", str(len(d)))
+        put("fakeFactors", ", ".join(f"{f:g}" for f in sorted(d.factor.unique())))
+        ret, ret_i = [], []
+        for _, gg in d.groupby(["problem", "n"]):
+            ret.append(gg[gg.factor == 1.0].hw_expected_ratio.iloc[0] / gg.hw_expected_ratio.max())
+            ret_i.append(gg[gg.factor == 1.0].ideal_expected_ratio.iloc[0] / gg.ideal_expected_ratio.max())
+        put("fakeRetMin", pct(min(ret))); put("fakeRetIdealMin", pct(min(ret_i)))
+        one = d[d.factor == 1.0]
+        put("fakeDegMin", pct((one.hw_expected_ratio / one.ideal_expected_ratio).min()))
+        put("fakeDegMax", pct((one.hw_expected_ratio / one.ideal_expected_ratio).max()))
+        put("physOverLogMin", f"{(one.phys_2q_gates / one.logical_zz).min():.1f}")
+        put("physOverLogMax", f"{(one.phys_2q_gates / one.logical_zz).max():.1f}")
+        put("fakeTwoqErr", f"{d.median_2q_error.median():.4f}")
+        put("fakeRoErr", f"{d.median_readout_error.median():.4f}")
+        rows = []
+        for _, r_ in one.iterrows():
+            rows.append(" & ".join([f"{r_.problem} ($n{{=}}{r_.n}$)", str(int(r_.qubits)),
+                                    str(int(r_.logical_zz)), str(int(r_.phys_2q_gates)),
+                                    str(int(r_.phys_depth)), str(int(r_.phys_2q_depth)),
+                                    f"{r_.ideal_expected_ratio:.3f}",
+                                    f"{r_.hw_expected_ratio:.3f}"]) + r"\\")
+        enc = pd.read_csv(C.RAW / "hardware_fakefez_encoding.csv")
+        rows.append(r"\midrule")
+        for _, r_ in enc.sort_values(["instance", "formulation"]).iterrows():
+            rows.append(" & ".join([f"KP ($n{{=}}5$, \\#{int(r_.instance)}) {r_.formulation[:5]}.",
+                                    str(int(r_.qubits)), str(int(r_.logical_zz)),
+                                    str(int(r_.phys_2q_gates)), str(int(r_.phys_depth)),
+                                    str(int(r_.phys_2q_depth)),
+                                    f"{r_.ideal_expected_ratio:.3f}",
+                                    f"{r_.hw_expected_ratio:.3f}"]) + r"\\")
+        es = enc[enc.formulation == "slack"]; eu = enc[enc.formulation == "unbalanced"]
+        put("encPhysSlackMin", str(int(es.phys_2q_gates.min())))
+        put("encPhysSlackMax", str(int(es.phys_2q_gates.max())))
+        put("encPhysUnb", str(int(eu.phys_2q_gates.median())))
+        put("encNoisySlack", es.hw_expected_ratio.mean(), "{:.3f}")
+        put("encNoisyUnb", eu.hw_expected_ratio.mean(), "{:.3f}")
+        put("encKeepSlack", pct((es.hw_expected_ratio / es.ideal_expected_ratio).mean()))
+        put("encKeepUnb", pct((eu.hw_expected_ratio / eu.ideal_expected_ratio).mean()))
+        tex = (r"\begin{table}[t]\centering\small" "\n"
+               r"\caption{Physical cost and device-model performance on the "
+               r"\texttt{ibm\_fez} calibration snapshot (" + M["fakeSnapshot"] +
+               r"). Circuits ($p=2$) are transpiled to the heavy-hex CZ-native "
+               r"device (optimization level 3, fixed seed) and sampled "
+               r"(" + M["fakeShots"] + r" shots) with the backend's noise model. "
+               r"Top: unbalanced circuits at the frozen $\hat\mu$. Bottom: slack "
+               r"versus unbalanced at their own calibrated $\hat\mu$. Log.\ $ZZ$: "
+               r"logical interactions; Phys.\ 2q: native two-qubit gates after "
+               r"routing.}\label{tab:hw}" "\n"
+               r"\begin{tabular}{lccccccc}\toprule" "\n"
+               r"Circuit & Qubits & Log.\ $ZZ$ & Phys.\ 2q & Depth & 2q depth & "
+               r"Ideal & Noisy\\\midrule" "\n" + "\n".join(rows) + "\n"
+               r"\bottomrule\end{tabular}\end{table}" "\n")
+        write("tab_hw.tex", tex)
+    v1 = C.RAW / "hardware_ibm_v1_objective_only.csv"
+    if v1.exists():
+        import problems as P_
+        d = pd.read_csv(v1)
+        put("ibmBackend", str(d.backend.iloc[0]).replace("_", r"\_"))
+        put("ibmShots", str(int(d.shots.iloc[0])))
+        put("ibmNinst", str(len(d)))
+        put("ibmMaxQubits", str(int(d.qubits.max())))
+        put("ibmCorr", float(np.corrcoef(d.ideal_feasibility, d.hw_feasibility)[0, 1]))
+        put("ibmFeasGap", float(np.mean(np.abs(d.ideal_feasibility - d.hw_feasibility))))
+        put("ibmERGap", float(np.mean(d.ideal_expected_ratio - d.hw_expected_ratio)))
+        mus, kaps = [], []
+        for _, r_ in d.iterrows():
+            inst = P_.GENERATORS[r_.problem](int(r_.n), 9_100_000 + 1000 * int(r_.n))
+            for con in inst.constraints:
+                mus.append(r_.rho_hat * con.scale); kaps.append(0.03 * con.scale)
+        put("ibmEqMuMin", fmt_mu(min(mus))); put("ibmEqMuMax", fmt_mu(max(mus)))
+        put("ibmEqKapMin", f"{min(kaps):.2f}"); put("ibmEqKapMax", f"{max(kaps):.2f}")
+
+
+def ground_state_block():
+    p = C.RAW / "ground_state.csv"
+    if not p.exists():
+        return
+    d = pd.read_csv(p)
+    c = d[d.setting == "calibrated"].groupby("problem")[["gs_feasible", "gs_optimal", "gs_ratio"]].mean()
+    o = d[d.setting == "kappa0.03"].groupby("problem")[["gs_feasible", "gs_optimal", "gs_ratio"]].mean()
+    put("gsFeasMin", pct(c.gs_feasible.min()))
+    put("gsOptMin", pct(c.gs_optimal.min())); put("gsOptMax", pct(c.gs_optimal.max()))
+    for fam in C.FAMILIES:
+        put(f"gsOpt{fam}", pct(c.loc[fam, "gs_optimal"]))
+        put(f"gsRatio{fam}", c.loc[fam, "gs_ratio"])
+    put("gsRatioMin", c.gs_ratio.min()); put("gsRatioMax", c.gs_ratio.max())
+    put("gsOldOptMax", pct(o.gs_optimal.max()))
+    put("gsOldRatioMin", o.gs_ratio.min()); put("gsOldRatioMax", o.gs_ratio.max())
+
+
+def persize_block(cal):
+    df = pd.read_csv(C.RAW / "main.csv")
+    te = df[df.instance >= C.N_TRAIN]
+    rows = []
+    for form in C.FORMS:
+        for fam in C.FAMILIES:
+            d = te[(te.problem == fam) & (te.formulation == form)]
+            if form == "unbalanced":
+                d = d[np.isclose(d.kappa, cal["kappa"])]
+            d = d[np.isclose(d.mu, C.mu_hat(cal, form, fam))]
+            vals = d.groupby("n")["expected_ratio"].mean()
+            rows.append(" & ".join([fam, form] + [f"{v:.3f}" for v in vals]) + r"\\")
+        rows.append(r"\midrule")
+    rows = rows[:-1]
+    sizes = " & ".join(f"$n{{=}}{n}$" for n in C.SIZES)
+    tex = (r"\begin{table}[t]\centering\small" "\n"
+           r"\caption{Held-out expected ratio at the frozen calibration, by "
+           r"family, encoding and size.}\label{tab:persize}" "\n"
+           r"\begin{tabular}{ll" + "c" * len(C.SIZES) + r"}\toprule" "\n"
+           r"Family & Encoding & " + sizes + r"\\\midrule" "\n"
+           + "\n".join(rows) + "\n" r"\bottomrule\end{tabular}\end{table}" "\n")
+    write("tab_persize.tex", tex)
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    cal = calibration_block()
+    rule_block(cal)
+    persize_block(cal)
+    ground_state_block()
+    bands_block()
+    kappa_block()
+    invariance_block()
+    encoding_block()
+    ml_block()
+    ocean_block()
+    large_n_block()
+    qaoa_block(cal)
+    gap_block(cal)
+    hardware_block()
+    lines = ["% generated by src/make_numbers.py -- do not edit by hand"]
+    for k, v in M.items():
+        lines.append(f"\\newcommand{{\\{k}}}{{{v}}}")
+    (OUT / "numbers.tex").write_text("\n".join(lines) + "\n")
+    print(f"  wrote manuscript/numbers.tex ({len(M)} macros)")
+    with open(C.RAW / "numbers.json", "w") as f:
+        json.dump(M, f, indent=1)
 
 
 if __name__ == "__main__":

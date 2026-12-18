@@ -1,103 +1,71 @@
-# A Normalized Penalty Rule for QUBO Inequality Constraints, with Transfer to QAOA
+# Representation-invariant penalty calibration for QUBO inequality constraints
 
-A reproducible study showing that a **single normalized penalty multiplier**
-— set the penalty to `ρ̂ · c_max`, no per-instance tuning — recovers almost all
-of per-instance *oracle* performance for QUBO inequality constraints, and
-**transfers across problem classes, instance sizes, classical solvers, and to
-QAOA**. We validate it out-of-sample (per-type hold-out and cross-solver), show
-the constant carries over to QAOA (≥97% retention of QAOA's best-over-ρ
-quality), quantify the qubit/two-qubit-gate/depth savings of the slack-free
-encoding, give statistical significance with effect sizes, and compare the
-slack vs. unbalanced encodings head to head, and **validate the fitted constant
-on real IBM quantum hardware**. Target venue: **Quantum Science and Technology
-(IOP)**.
+Code and data for *Representation-Invariant Penalty Calibration for Inequality
+Constraints in QUBO, with Transfer to QAOA and Quantum Annealing*
+(R G Bahumanya, M Gopalakrishna, T Gupta). The release that corresponds to the
+submitted manuscript is tagged **`v2.0-qst`**.
 
-> Classical solvers (SA, tabu, steepest descent) establish the rule; an exact
-> **NumPy statevector QAOA simulator** (no Qiskit/PennyLane dependency) shows it
-> transfers to the quantum algorithm and quantifies circuit cost. No
-> quantum-advantage claim — the findings concern the QUBO *formulation*.
+## What the study does
 
-## QAOA results (the quantum-engineering core)
-- **ρ̂ transfers to QAOA:** evaluating QAOA at the classically fitted ρ̂ retains
-  ≥97% of QAOA's best-over-ρ expected ratio → no on-device penalty tuning.
-- **Resource savings:** unbalanced penalization cuts **qubits 35–66%**,
-  **two-qubit gates 59–84%**, and **cost-layer depth ~50%**; extrapolated to
-  n=40, set cover needs **205 slack qubits vs 40** (81% cut).
-- **Noise robustness:** under a per-gate NISQ noise model, slack's overhead
-  drops its circuit fidelity to **0.20 vs 0.51** for unbalanced at ε=0.01
-  (~2.5×), so unbalanced keeps a higher noisy expected ratio at every error rate.
-- **A constant beats a learned predictor:** a gradient-boosted per-instance
-  penalty predictor scores **0.673 vs the constant's 0.671** out of sample —
-  features add nothing once the penalty is normalized by c_max.
+Inequality constraints enter a QUBO as penalties whose weights must be fixed
+before sampling. We
 
-## Quantum annealing (spectral gap)
-- The rule transfers to annealing too: the device-relevant relative gap
-  Δ_min/‖H‖ **collapses ~54× as ρ grows**, so the rule's small ρ̂ keeps the gap
-  large (textbook ρ=1 already costs ~6×) — the "quantum Big-M" effect.
-- Unbalanced has a **~75× larger relative gap than slack** at matched n → far
-  easier to anneal. (Exact diagonalization, N≤10.)
+* divide every residual by its row scale `s_k = ||a_k||_inf` and the penalty by
+  the objective scale `c_max`, so that the multiplier `mu` and the stabilizer
+  `kappa` of the slack-free (unbalanced) penalty are dimensionless and the QUBO
+  is exactly covariant under rescaling of the objective and of every row;
+* characterize the joint `(mu, kappa)` dependence and show that `kappa = 1`
+  (the smallest value for which the penalty never rewards over-satisfying a
+  unit-granularity row) is also the value selected from training data;
+* fit `(mu, kappa)` on training instances only, freeze them
+  (`results/raw/calibration.json`), and evaluate on held-out instances of five
+  families (knapsack, multidimensional knapsack, set cover, weighted set cover,
+  vertex cover), under leave-one-family-out transfer, across classical solvers,
+  inside D-Wave Ocean's own encoder, and against a learned predictor;
+* separate solver-seed from instance variance and report near-optimal bands;
+* test transfer to QAOA (exact statevector), annealing gaps at a fixed energy
+  budget, physical transpiled cost and a device-calibrated noise model
+  (`ibm_fez` snapshot), plus an earlier real-device check.
 
-## Not done (honest gaps / future work)
-Real quantum hardware (no device credentials); correlated/adversarial instance
-distributions; problems beyond the three families. The noise study is a
-device-agnostic model, not a specific backend.
-
-## Why this is more than a sensitivity study
-
-Penalty weights in QUBO are usually picked by rule of thumb, or — recently —
-by per-instance machine-learned predictors. We show something simpler and
-stronger: **one constant is enough**. The contribution is a *method* (a
-fitted, normalized rule) with out-of-sample guarantees, not just a
-characterization.
-
-## Contributions
-1. A **normalized penalty rule** `penalty = ρ̂ · c_max` with a single fitted
-   constant per formulation.
-2. **Out-of-sample validation**: leave-one-problem-out (generalize to an
-   unseen problem class) and **cross-solver transfer** (fit on SA, test on
-   Tabu/SD) — the rule retains the bulk of oracle quality and beats the
-   textbook `ρ=1` and large-`ρ` rules of thumb.
-3. **Three problem families / two constraint types**: knapsack (single ≤),
-   multidimensional knapsack (multiple ≤), set cover (≥, minimization).
-4. **Statistical rigor**: paired Wilcoxon tests, Cliff's delta effect sizes,
-   bootstrap 95% CIs, exact ILP/DP ground truth.
-5. **Formulation insight**: a small fixed quadratic stabilizer
-   (`λ2 = 0.03 λ1`) makes unbalanced penalization robust across packing *and*
-   covering constraints, where a naive single-knob setting fails.
-
-## Layout
-```
-src/problems.py        # KP, MKP, SetCover: generators, exact ILP/DP, features
-src/qubo.py            # slack & unbalanced QUBO builders (problem-agnostic)
-src/solvers.py         # SA / Tabu / SteepestDescent wrappers
-src/metrics.py         # orientation-aware metrics, bootstrap CIs
-src/sweep.py           # penalty sweep -> results/raw/main.csv, robust.csv
-src/qaoa.py            # NumPy statevector QAOA + circuit-cost metrics
-src/qaoa_experiment.py # rho-transfer, circuit cost, depth study
-src/rule.py            # fit + validate the penalty rule -> oracle/rule_eval.csv
-src/stats.py           # significance, effect size, variable counts
-src/make_numbers.py    # emit paper macros + tables from CSVs
-src/plots.py           # classical figures (1-7)
-src/plots_qaoa.py      # QAOA figures (8-10)
-tests/                 # correctness (exact vs brute, QUBO energy, QAOA sim)
-paper/main.tex         # IEEE TQE two-column manuscript
-```
+No number in the manuscript is typed by hand: `src/make_numbers.py` writes
+`manuscript/numbers.tex` (LaTeX macros) and `manuscript/tab_*.tex` from the CSVs
+in `results/raw/`; `results/raw/numbers.json` holds the same values.
 
 ## Reproduce
+
 ```bash
 python3 -m pip install -r requirements.txt
-./run_all.sh        # tests + sweep + rule + stats + figures + paper
+./run_all.sh            # ~1.5 h on a 10-core laptop; builds manuscript/main.pdf
 ```
 
-## Design
-| Axis | Values |
-|---|---|
-| Problems | KP (1 ≤), MKP (3 ≤), Set cover (≥, min) |
-| Sizes `n` | 10, 15, 20, 25, 30 |
-| Instances / size | 20 (seeded) |
-| Penalty `ρ` (`penalty = ρ·c_max`) | 13 values, 5e-3 … 50 |
-| Formulations | slack, unbalanced (`λ2 = 0.03 λ1`) |
-| Solvers | SA (full grid); Tabu, SD (robustness grid) |
-| Ground truth | exact ILP (CBC) / DP |
+`run_all.sh` runs the tests, the main `(mu, kappa)` sweep, the frozen
+calibration, every evaluation, the QAOA and annealing studies, the number and
+table generator, the figures and the manuscript. Real-device runs need an IBM
+Quantum account configured by the user and are skipped unless `RUN_HARDWARE=1`;
+the device-calibrated simulation (`python3 src/hardware_ibm.py --fake`) needs no
+account.
 
-All seeded (`BASE_SEED` in `sweep.py`); end-to-end ~10 min on a laptop CPU.
+## Layout
+
+| Path | Content |
+|---|---|
+| `src/config.py` | grids, families, seeds, train/test split, calibration loader |
+| `src/problems.py`, `src/qubo.py` | generators, exact solver, slack and unbalanced builders (row-normalized) |
+| `src/sweep.py` | main `(mu, kappa)` sweep and multi-solver sweep |
+| `src/calibrate.py` | fits and freezes `(mu_hat, kappa_hat)` on training instances |
+| `src/rule.py`, `src/stats.py` | held-out, LOFO, global and cross-solver evaluation; encoding comparison |
+| `src/multiseed_analysis.py` | seed vs instance variance, bands, local grid refinement |
+| `src/invariance.py` | refits under row rescaling `t in {1,2,5,10}` |
+| `src/ground_state.py` | exact ground-state check by enumeration |
+| `src/rule_ml.py`, `src/baseline_experiment.py`, `src/large_n.py` | learned predictor, Ocean encoder, n = 40, 50 |
+| `src/qaoa.py`, `src/qaoa_experiment.py` | statevector QAOA, plateau, logical resources, depth, noise budget |
+| `src/spectral_gap.py` | fixed-budget annealing gap with grid convergence |
+| `src/hardware_ibm.py` | device sweep (`--fake`, `--dry-run`, real device) and physical counts |
+| `src/make_numbers.py`, `src/plots*.py` | macros, tables, figures |
+| `manuscript/` | LaTeX source (`build.sh` makes clean and highlighted PDFs) |
+| `results/raw/` | every raw and summary CSV; `results/figures/` all figures |
+| `tests/test_pipeline.py` | correctness tests (encodings, invariance, Ocean equivalence, gap) |
+
+`results/raw/hardware_ibm_v1_objective_only.csv` is the earlier real-device run
+with the objective-only Hamiltonian; the manuscript explains how it maps to the
+normalized parameters.

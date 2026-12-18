@@ -52,7 +52,7 @@ def test_qubo_feasible_energy_slack():
     (max problems) within the objective term (penalty zero)."""
     prob = P.GENERATORS["KP"](10, 11)
     opt, x = P.exact_solve(prob)
-    bqm, labels, _ = Q.build_slack(prob, rho=1.0)
+    bqm, labels, _ = Q.build_slack(prob, mu=1.0)
     con = prob.constraints[0]
     residual = int(round(con.b - con.a @ x))  # remaining capacity >=0
     coeffs = Q.slack_coefficients(int(round(con.b)))
@@ -85,7 +85,7 @@ def test_evaluate_orientation():
     for gen in ["KP", "SC"]:
         prob = P.GENERATORS[gen](14, 9)
         opt, _ = P.exact_solve(prob)
-        bqm, labels, _ = Q.build_unbalanced(prob, rho=0.1)
+        bqm, labels, _ = Q.build_unbalanced(prob, mu=0.1)
         m = evaluate(prob, S.sample(bqm, "SA", num_reads=200, seed=2), labels, opt)
         assert 0.0 <= m["expected_ratio"] <= 1.0 + 1e-9
         if m["found_feasible"]:
@@ -100,7 +100,7 @@ def test_qaoa_simulator():
     import qaoa as QA
     prob = P.make_knapsack(8, 3)
     opt, _ = P.exact_solve(prob)
-    bqm, labels, _ = Q.build_unbalanced(prob, rho=0.1)
+    bqm, labels, _ = Q.build_unbalanced(prob, mu=0.1)
     C, bits, order = QA.cost_vector(bqm, labels)
     # ground state of C equals min BQM energy (consistency of cost vector)
     imin = int(C.argmin())
@@ -142,25 +142,58 @@ def test_noise_model():
 
 
 def test_spectral_gap():
-    """Driver is Hermitian and the annealing min-gap is positive."""
-    import numpy as np
+    """Driver is Hermitian; the fixed-budget min-gap is positive and the
+    refined minimum never exceeds any grid minimum."""
     import spectral_gap as SG
     import qaoa as QA
-    Hx = SG.driver(5).toarray()
-    assert np.allclose(Hx, Hx.T)
+    Hd = SG.driver_dense(5)
+    assert np.allclose(Hd, Hd.T)
     prob = P.make_knapsack(6, 2)
-    bqm, labels, _ = Q.build_unbalanced(prob, 0.1)
+    bqm, labels, _ = Q.build_unbalanced(prob, 1.0)
     C, _, order = QA.cost_vector(bqm, labels)
-    Cn = (C - C.min()) / prob.c_max
-    g = SG.min_gap(Cn, SG.driver(len(order)), SG.S_GRID, len(order))
-    assert g > 0
+    Cn = (C - C.min()) / (C.max() - C.min())
+    prof = SG.gap_profile(Cn, SG.driver_dense(len(order)))
+    assert prof["gap_refined"] > 0
+    for k in SG.SUBGRIDS:
+        assert prof["gap_refined"] <= prof[f"gap_grid{k}"] + 1e-12
     print("  ok  spectral_gap")
+
+
+def test_objective_covariance():
+    """c -> alpha c multiplies the normalized QUBO by alpha (Prop. 1)."""
+    from dataclasses import replace
+    for name in ["KP", "SC", "VC"]:
+        prob = P.GENERATORS[name](8, 5)
+        big = replace(prob, c=3.7 * prob.c)
+        for form in ["slack", "unbalanced"]:
+            b1, _, _ = Q.BUILDERS[form](prob, 0.7)
+            b2, _, _ = Q.BUILDERS[form](big, 0.7)
+            for v in b1.linear:
+                assert abs(3.7 * b1.linear[v] - b2.linear[v]) < 1e-8
+            for e in b1.quadratic:
+                assert abs(3.7 * b1.quadratic[e] - b2.quadratic[e]) < 1e-8
+    print("  ok  objective_covariance")
+
+
+def test_ocean_matches_ours():
+    """Ocean's unbalanced builder with row-normalized multipliers reproduces
+    our unbalanced QUBO up to a constant offset."""
+    from baseline_ocean import build_ocean
+    for name in ["KP", "MKP", "SC", "VC"]:
+        prob = P.GENERATORS[name](7, 11)
+        ours, _, _ = Q.build_unbalanced(prob, 0.8, kappa=0.5)
+        lib, _, _ = build_ocean(prob, 0.8, "unbalanced", kappa=0.5)
+        for v in ours.linear:
+            assert abs(ours.linear[v] - lib.linear[v]) < 1e-8, (name, v)
+        for (u, w), b in ours.quadratic.items():
+            assert abs(b - lib.get_quadratic(u, w, 0.0)) < 1e-8, (name, u, w)
+    print("  ok  ocean_matches_ours")
 
 
 def test_row_scale_invariance():
     """Verify that positive row rescaling (a -> t*a, b -> t*b) leaves the
     normalized-residual QUBO identical."""
-    for prob_name in ["KP", "MKP"]:
+    for prob_name in ["KP", "MKP", "SC", "WSC", "VC"]:
         prob = P.GENERATORS[prob_name](8, 42)
         # Create a rescaled copy with constraint coefficients and rhs multiplied by 10
         scaled_cons = [P.Constraint(c.a * 10.0, c.b * 10.0, c.sense) for c in prob.constraints]
@@ -187,6 +220,8 @@ def main():
     test_qaoa_simulator()
     test_noise_model()
     test_spectral_gap()
+    test_objective_covariance()
+    test_ocean_matches_ours()
     test_row_scale_invariance()
     print("All tests passed.")
 

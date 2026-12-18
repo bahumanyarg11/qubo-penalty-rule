@@ -8,11 +8,13 @@ the standard, documented way D-Wave users turn an inequality into a penalty --
 supporting both its ``slack`` and ``unbalanced`` penalization methods.
 
 The Lagrange multiplier that this library function *requires the user to supply*
-is exactly the quantity the paper is about. We set it as ``lambda = rho * c_max``
-so the same normalized multiplier ``rho`` drives the library encoder, letting us
-show that our normalized rule improves even the sanctioned encoding, and beats
-the Lagrange heuristics practitioners actually reach for (``lambda = c_max`` and
-``lambda = 10 c_max``).
+is exactly the quantity the paper is about. The library penalizes the *raw*
+residual, so we pass it the row-normalized multipliers of qubo.py:
+  slack:       lambda  = mu c_max / s_k^2
+  unbalanced: [lambda1, lambda2] = [mu c_max / s_k, kappa mu c_max / s_k^2]
+which makes the library's QUBO equal to ours (up to its own slack encoding).
+This lets us check that the calibrated (mu, kappa) drop into code practitioners
+already run, and compare against the heuristics they reach for.
 
 Interface mirrors ``qubo.BUILDERS`` so metrics/solvers are reused unchanged:
 returns ``(bqm, decision_labels, n_total_vars)``.
@@ -23,18 +25,18 @@ import dimod
 import numpy as np
 
 from problems import Problem
-from qubo import KAPPA
 
 
-def build_ocean(prob: Problem, rho: float, method: str = "slack",
-                A: float = 1.0):
-    """Encode `prob` with Ocean's library inequality builder at Lagrange
-    multiplier ``rho * c_max``. `method` in {'slack','unbalanced'}.
+def build_ocean(prob: Problem, mu: float, method: str = "slack",
+                A: float = 1.0, kappa: float = 0.5, raw: bool = False,
+                raw_ratio: float = 0.03):
+    """Encode `prob` with Ocean's library inequality builder.
 
-    For the library's unbalanced method a pair ``[lambda1, lambda2]`` is
-    required; we use ``lambda2 = KAPPA * lambda1`` to match ``qubo.py``."""
-    lam = rho * prob.c_max
-    lag = [lam, KAPPA * lam] if method == "unbalanced" else lam
+    Default: row-normalized multipliers (see module docstring). With
+    ``raw=True`` the library gets the practitioner-style raw-residual
+    multipliers lambda = mu c_max (slack) or [mu c_max, raw_ratio mu c_max]
+    (unbalanced), i.e. no row normalization."""
+    lam = mu * prob.c_max
     bqm = dimod.BinaryQuadraticModel("BINARY")
     labels = [f"x_{i}" for i in range(prob.n)]
     for l in labels:
@@ -50,6 +52,10 @@ def build_ocean(prob: Problem, rho: float, method: str = "slack",
     # negation (a.x >= b  <=>  -a.x <= -b); this is required for the library's
     # one-sided unbalanced method to enforce the covering direction at all.
     for k, con in enumerate(prob.constraints):
+        s = 1.0 if raw else con.scale
+        kap = raw_ratio if raw else kappa
+        lag = ([lam / s, kap * lam / s ** 2] if method == "unbalanced"
+               else lam / s ** 2)
         a = np.rint(con.a).astype(int)
         total = int(a.sum())
         if con.sense == "<=":

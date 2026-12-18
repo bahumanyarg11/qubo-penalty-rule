@@ -1,155 +1,181 @@
-"""Multi-seed hierarchical uncertainty and near-optimal penalty band analysis.
+"""Solver-seed vs instance uncertainty of the oracle multiplier, and local
+refinement of the penalty grid around the fitted value.
 
-Addresses Reviewer 1 Major Concern 2 & Minor Concern 4:
-1. Evaluates instances across multiple independent solver seeds to separate
-   solver-sampling stochasticity from true instance-to-instance variation.
-2. Characterizes the near-optimal operating bands:
-   B_95 = {rho : mean_expected_ratio(rho) >= 0.95 * max_rho mean_expected_ratio(rho)}
-   B_99 = {rho : mean_expected_ratio(rho) >= 0.99 * max_rho mean_expected_ratio(rho)}
-3. Computes hierarchical variance decomposition:
-   Var(rho*) = E_I[Var_seed(rho* | I)] + Var_I(E_seed[rho* | I])
+1. Multi-seed sweep: every (family, size, instance) is solved with N_SEEDS
+   independent SA seeds over the full mu grid (frozen kappa for unbalanced).
+2. Variance decomposition of log10 mu*(instance, seed) by the law of total
+   variance (population moments, so the two shares sum to 100%):
+       Var = E_I[Var_seed(log mu* | I)] + Var_I(E_seed[log mu* | I]).
+   Also reported: the share of instances whose argmax is identical for every
+   seed, and the median per-instance spread across seeds in grid steps.
+3. Near-optimal bands B95/B99 of the seed-averaged curve, and the stability
+   of the fitted mu_hat under bootstrap resampling of seeds.
+4. Local refinement: mu_hat * 2^{-1..1} in quarter-octave steps on held-out
+   instances, to test whether the preferred value is a grid artifact.
+
+Outputs: multiseed.csv, multiseed_variance.csv, multiseed_bands.csv,
+         refine.csv (results/raw/)
 """
 from __future__ import annotations
 
+import argparse
 import time
-from pathlib import Path
+from multiprocessing import Pool
 
 import numpy as np
 import pandas as pd
 
+import analysis as A
+import config as C
 import problems as P
 import qubo as Q
 import solvers as S
 from metrics import evaluate
 
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "results" / "raw"
-PAPER = ROOT / "paper"
-
-RHOS = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0]
-PROBLEMS = ["KP", "MKP", "SC"]
-FORMS = ["slack", "unbalanced"]
 SIZES = [10, 20]
-N_INSTANCES = 8
-N_SEEDS = 5
-NUM_READS = 50
-BASE_SEED = 7_000_000
+INSTANCES = range(C.N_TRAIN, C.N_TRAIN + 8)
+N_SEEDS = 8
+NUM_READS = 100
 
 
-def hash_str(s: str) -> int:
-    return sum((i + 1) * ord(ch) for i, ch in enumerate(s))
+def _seed_rows(args):
+    problem, n, k, kappa = args
+    prob, _ = C.make_instance(problem, n, k)
+    opt, _ = P.exact_solve(prob)
+    if opt == 0:
+        return []
+    rows = []
+    for form in C.FORMS:
+        for mu in C.MUS:
+            bqm, labels, _ = Q.BUILDERS[form](prob, mu, kappa=kappa)
+            for s in range(N_SEEDS):
+                ss = S.sample(bqm, "SA", num_reads=NUM_READS,
+                              seed=50_000 + 101 * k + s)
+                m = evaluate(prob, ss, labels, opt)
+                rows.append({"problem": problem, "ctype": C.CTYPE[problem],
+                             "n": n, "instance": k, "formulation": form,
+                             "mu": mu, "solver_seed": s,
+                             "expected_ratio": m["expected_ratio"],
+                             "feasibility_rate": m["feasibility_rate"]})
+    return rows
 
 
 def run_multiseed():
-    rows = []
-    t0 = time.time()
-    total = len(PROBLEMS) * len(SIZES) * N_INSTANCES * len(FORMS) * len(RHOS) * N_SEEDS
-    done = 0
-
-    print(f"[multiseed] Starting multi-seed evaluation: {total} total runs ...")
-    for problem in PROBLEMS:
-        for n in SIZES:
-            for k in range(N_INSTANCES):
-                inst_seed = (BASE_SEED + 1009 * hash_str(problem) + 1000 * n + k) % (2**31)
-                prob = P.GENERATORS[problem](n, inst_seed)
-                opt, _ = P.exact_solve(prob)
-                if opt == 0:
-                    continue
-
-                for form in FORMS:
-                    for rho in RHOS:
-                        bqm, labels, nvars = Q.BUILDERS[form](prob, rho)
-                        for s_idx in range(N_SEEDS):
-                            solver_seed = 10000 + k * 100 + s_idx
-                            ss = S.sample(bqm, "SA", num_reads=NUM_READS, seed=solver_seed)
-                            m = evaluate(prob, ss, labels, opt)
-                            rows.append({
-                                "problem": problem, "n": n, "instance": k,
-                                "formulation": form, "rho": rho,
-                                "solver_seed": s_idx, "opt": opt,
-                                "expected_ratio": m["expected_ratio"],
-                                "feasibility_rate": m["feasibility_rate"],
-                            })
-                            done += 1
-
-            print(f"[multiseed] Completed {problem} n={n} ({done}/{total}) in {time.time()-t0:.0f}s", flush=True)
-
+    kappa = C.load_calibration()["kappa"]
+    jobs = [(p, n, k, kappa) for p in C.FAMILIES for n in SIZES
+            for k in INSTANCES]
+    t0, rows = time.time(), []
+    with Pool() as pool:
+        for i, r in enumerate(pool.imap_unordered(_seed_rows, jobs), 1):
+            rows.extend(r)
+            if i % 20 == 0:
+                print(f"[multiseed] {i}/{len(jobs)} ({time.time()-t0:.0f}s)",
+                      flush=True)
     df = pd.DataFrame(rows)
-    RAW.mkdir(parents=True, exist_ok=True)
-    df.to_csv(RAW / "multiseed.csv", index=False)
-    print(f"[multiseed] Wrote results/raw/multiseed.csv in {time.time()-t0:.0f}s")
+    df.to_csv(C.RAW / "multiseed.csv", index=False)
     return df
 
 
-def analyze(df: pd.DataFrame | None = None):
-    if df is None:
-        csv_path = RAW / "multiseed.csv"
-        if not csv_path.exists():
-            df = run_multiseed()
-        else:
-            df = pd.read_csv(csv_path)
+def analyze(df):
+    grid = np.array(C.MUS)
+    step = np.log10(grid[1:] / grid[:-1]).mean()
+    keys = ["problem", "n", "instance", "formulation", "solver_seed"]
+    idx = df.groupby(keys)["expected_ratio"].idxmax()
+    ops = df.loc[idx, keys + ["mu"]].copy()
+    ops["log_mu"] = np.log10(ops["mu"])
 
-    # 1. Near-optimal penalty band analysis (B_95 and B_99)
+    var_rows = []
+    for (prob, form), g in ops.groupby(["problem", "formulation"]):
+        x = g["log_mu"].to_numpy()
+        total = float(np.var(x))
+        per = g.groupby(["n", "instance"])["log_mu"]
+        within = float(per.var(ddof=0).mean())
+        between = float(per.mean().pipe(np.var))
+        stable = float((per.nunique() == 1).mean())
+        spread = float(per.apply(lambda v: (v.max() - v.min()) / step).median())
+        var_rows.append({
+            "problem": prob, "formulation": form, "total_var_log_mu": total,
+            "seed_variance": within, "instance_variance": between,
+            "seed_share_pct": 100 * within / total if total > 0 else 0.0,
+            "instance_share_pct": 100 * between / total if total > 0 else 0.0,
+            "frac_instances_seed_stable": stable,
+            "median_seed_spread_steps": spread})
+    var_df = pd.DataFrame(var_rows)
+    var_df.to_csv(C.RAW / "multiseed_variance.csv", index=False)
+
+    rng = np.random.default_rng(0)
     band_rows = []
     for (prob, form), g in df.groupby(["problem", "formulation"]):
-        rho_perf = g.groupby("rho")["expected_ratio"].mean()
-        max_er = rho_perf.max()
-        b95 = rho_perf[rho_perf >= 0.95 * max_er].index
-        b99 = rho_perf[rho_perf >= 0.99 * max_er].index
+        cv = g.groupby("mu")["expected_ratio"].mean()
+        lo95, hi95, k95 = A.band(cv, 0.95)
+        lo99, hi99, k99 = A.band(cv, 0.99)
+        # bootstrap over seeds: how often does the argmax move?
+        piv = g.pivot_table(index="solver_seed", columns="mu",
+                            values="expected_ratio", aggfunc="mean")
+        picks = [piv.iloc[rng.integers(0, len(piv), len(piv))].mean().idxmax()
+                 for _ in range(1000)]
+        modal = pd.Series(picks).mode().iloc[0]
         band_rows.append({
-            "problem": prob, "formulation": form,
-            "best_rho": float(rho_perf.idxmax()),
-            "max_expected_ratio": float(max_er),
-            "b95_min": float(b95.min()), "b95_max": float(b95.max()),
-            "b99_min": float(b99.min()), "b99_max": float(b99.max()),
-            "b95_width_log": float(np.log10(b95.max() / b95.min())) if b95.min() > 0 else 0.0,
-        })
-    bands_df = pd.DataFrame(band_rows)
-    bands_df.to_csv(RAW / "multiseed_bands.csv", index=False)
-    print("\n=== Near-Optimal Penalty Bands (>=95% and >=99% of peak mean ER) ===")
-    print(bands_df.to_string(index=False))
+            "problem": prob, "formulation": form, "best_mu": float(cv.idxmax()),
+            "peak": float(cv.max()), "b95_lo": lo95, "b95_hi": hi95,
+            "b95_n": k95, "b99_lo": lo99, "b99_hi": hi99, "b99_n": k99,
+            "boot_modal_mu": float(modal),
+            "boot_modal_freq": float(np.mean(np.isclose(picks, modal)))})
+    bands = pd.DataFrame(band_rows)
+    bands.to_csv(C.RAW / "multiseed_bands.csv", index=False)
+    pd.set_option("display.width", 220)
+    print(var_df.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+    print(bands.to_string(index=False, float_format=lambda x: f"{x:.3g}"))
+    return var_df, bands
 
-    # 2. Hierarchical variance decomposition of per-seed argmax rho*
-    oracle_per_seed = []
-    for (prob, n, inst, form, s_idx), g in df.groupby(["problem", "n", "instance", "formulation", "solver_seed"]):
-        best = g.loc[g["expected_ratio"].idxmax()]
-        oracle_per_seed.append({
-            "problem": prob, "n": n, "instance": inst,
-            "formulation": form, "solver_seed": s_idx,
-            "oracle_rho": best["rho"],
-            "log_oracle_rho": np.log10(best["rho"]),
-        })
-    ops_df = pd.DataFrame(oracle_per_seed)
 
-    var_decomp = []
-    for (prob, form), g in ops_df.groupby(["problem", "formulation"]):
-        total_var = float(g["log_oracle_rho"].var())
-        # Seed variance within each instance: E_I[Var_seed(log rho* | I)]
-        seed_vars = g.groupby(["n", "instance"])["log_oracle_rho"].var().fillna(0)
-        mean_seed_var = float(seed_vars.mean())
-        # Instance variance: Var_I(E_seed[log rho* | I])
-        inst_means = g.groupby(["n", "instance"])["log_oracle_rho"].mean()
-        inst_var = float(inst_means.var()) if len(inst_means) > 1 else 0.0
+def _refine_rows(args):
+    problem, n, k, mus, kappa = args
+    prob, _ = C.make_instance(problem, n, k)
+    opt, _ = P.exact_solve(prob)
+    if opt == 0:
+        return []
+    rows = []
+    for form, mu_list in mus.items():
+        for mu, fac in mu_list:
+            bqm, labels, _ = Q.BUILDERS[form](prob, mu, kappa=kappa)
+            m = evaluate(prob, S.sample(bqm, "SA", num_reads=C.NUM_READS,
+                                        seed=1234 + k), labels, opt)
+            rows.append({"problem": problem, "ctype": C.CTYPE[problem], "n": n,
+                         "instance": k, "formulation": form, "mu": mu,
+                         "rel": fac,
+                         "expected_ratio": m["expected_ratio"]})
+    return rows
 
-        seed_frac = mean_seed_var / total_var if total_var > 1e-12 else 0.0
-        inst_frac = inst_var / total_var if total_var > 1e-12 else 0.0
 
-        var_decomp.append({
-            "problem": prob, "formulation": form,
-            "total_var_log_rho": total_var,
-            "solver_seed_variance": mean_seed_var,
-            "instance_variance": inst_var,
-            "seed_variance_share_pct": 100 * seed_frac,
-            "instance_variance_share_pct": 100 * inst_frac,
-        })
-    var_df = pd.DataFrame(var_decomp)
-    var_df.to_csv(RAW / "multiseed_variance.csv", index=False)
-    print("\n=== Hierarchical Variance Decomposition of log10(rho*) ===")
-    print(var_df.to_string(index=False))
-
-    return bands_df, var_df
+def run_refine():
+    CAL = C.load_calibration()
+    factors = 2.0 ** np.arange(-1, 1.01, 0.25)
+    jobs = []
+    for p in C.FAMILIES:
+        mus = {f: [(C.mu_hat(CAL, f, p) * x, x) for x in factors]
+               for f in C.FORMS}
+        jobs += [(p, n, k, mus, CAL["kappa"]) for n in C.SIZES
+                 for k in range(C.N_TRAIN, C.N_INSTANCES)]
+    rows = []
+    with Pool() as pool:
+        for r in pool.imap_unordered(_refine_rows, jobs):
+            rows.extend(r)
+    df = pd.DataFrame(rows)
+    df.to_csv(C.RAW / "refine.csv", index=False)
+    summ = (df.assign(rel=np.round(np.log2(df.rel), 2))
+              .groupby(["formulation", "ctype", "rel"])["expected_ratio"]
+              .mean().unstack("rel"))
+    print(summ.round(3).to_string())
 
 
 if __name__ == "__main__":
-    df = run_multiseed()
-    analyze(df)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--analyze-only", action="store_true")
+    ap.add_argument("--which", choices=["seeds", "refine", "both"],
+                    default="both")
+    a = ap.parse_args()
+    if a.which in ("seeds", "both"):
+        analyze(A.load("multiseed") if a.analyze_only else run_multiseed())
+    if a.which in ("refine", "both"):
+        run_refine()

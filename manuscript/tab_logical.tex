@@ -1,0 +1,11 @@
+\begin{table}[t]\centering\small
+\caption{Logical QAOA resources at $n=10$ (mean over five instances): logical qubits, logical two-qubit ($ZZ$) interactions per cost layer, and idealized cost-layer depth (edge colouring of the interaction graph). These are not transpiled hardware counts; see Table~\ref{tab:hw} for those.}\label{tab:logical}
+\begin{tabular}{lcccccc}\toprule
+& \multicolumn{2}{c}{Qubits} & \multicolumn{2}{c}{$ZZ$ terms} & \multicolumn{2}{c}{Depth}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Family & Slack & Unbal. & Slack & Unbal. & Slack & Unbal.\\\midrule
+KP & 16 & 10 & 123 & 45 & 18 & 15\\
+MKP & 28 & 10 & 270 & 45 & 31 & 15\\
+SC & 28 & 10 & 114 & 32 & 20 & 10\\
+WSC & 28 & 10 & 116 & 31 & 22 & 10\\
+VC & 26 & 10 & 49 & 16 & 12 & 6\\
+\bottomrule\end{tabular}\end{table}

@@ -9,8 +9,13 @@ Two encodings of every linear inequality are supported:
   each inequality is penalized directly by an asymmetric
   linear-plus-quadratic function of the residual, using no slack variables.
 
-Penalties are normalized as ``B = rho * c_max`` (and ``lambda2 = rho * c_max``)
-so that the multiplier ``rho`` is comparable across problems and sizes.
+Penalties are normalized twice, so both parameters are dimensionless:
+  * objective scale:  B = lambda1 = mu * c_max  (c_max = max_i |c_i|);
+  * row scale:        every residual is divided by s_k = ||a_k||_inf.
+Under c -> alpha c and (a_k, b_k) -> (t_k a_k, t_k b_k) with alpha, t_k > 0 the
+unbalanced QUBO is multiplied by alpha (same minimizers), so the fitted (mu,
+kappa) are representation-invariant. ``normalize_residual=False`` reproduces
+the earlier objective-only formulation (used only by invariance.py).
 """
 from __future__ import annotations
 
@@ -58,8 +63,10 @@ def _objective_expr(prob: Problem, xs, A: float):
     return sign * A * quicksum(float(prob.c[i]) * xs[i] for i in range(prob.n))
 
 
-def build_slack(prob: Problem, rho: float, A: float = 1.0, normalize_residual: bool = True):
-    B = rho * prob.c_max
+def build_slack(prob: Problem, mu: float, A: float = 1.0,
+                normalize_residual: bool = True, kappa=None):
+    """Slack encoding; ``kappa`` is accepted and ignored (uniform interface)."""
+    B = mu * prob.c_max
     xs = [Binary(f"x_{i}") for i in range(prob.n)]
     H = _objective_expr(prob, xs, A)
     sidx = 0
@@ -85,18 +92,19 @@ def build_slack(prob: Problem, rho: float, A: float = 1.0, normalize_residual: b
     return bqm, labels, prob.n + n_slack
 
 
-# Fixed quadratic stabilizer: lambda2 = KAPPA * lambda1. The linear term
-# lambda1 = rho * c_max is the single feasibility knob that the penalty rule
-# targets; the small quadratic term curbs large violations without
-# over-penalizing slack (which would collapse feasibility on multi-constraint
-# packing problems). KAPPA = 0.03 follows the small-quadratic regime of
-# Montanez-Barrera et al. (2024) and is robust across all problem families.
-KAPPA = 0.03
+# Default quadratic stabilizer, in row-normalized units. The penalty
+# phi(h) = lambda1 (kappa h^2 - h) vanishes at h = 0 and h = 1/kappa and is
+# minimal at h* = 1/(2 kappa); kappa = 1/2 puts that minimum one row-scale unit
+# inside the feasible boundary. Experiments use the frozen value fitted on
+# training instances (results/raw/calibration.json via config.load_calibration).
+from config import KAPPA_DEFAULT as KAPPA  # noqa: E402
 
 
-def build_unbalanced(prob: Problem, rho: float, A: float = 1.0,
+def build_unbalanced(prob: Problem, mu: float, A: float = 1.0,
                      kappa: float = KAPPA, normalize_residual: bool = True):
-    lambda1 = rho * prob.c_max
+    if kappa is None:
+        kappa = KAPPA
+    lambda1 = mu * prob.c_max
     lambda2 = kappa * lambda1
     xs = [Binary(f"x_{i}") for i in range(prob.n)]
     H = _objective_expr(prob, xs, A)

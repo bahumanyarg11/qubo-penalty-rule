@@ -1,89 +1,75 @@
-"""Penalty-weight sweep across problems, sizes, formulations, and solvers.
+"""Penalty sweeps across families, sizes, encodings, (mu, kappa) and solvers.
 
-Writes two CSVs:
-  results/raw/main.csv   -- SA, full grid (5 sizes x 20 instances); used for
-                            the penalty rule and the headline figures.
-  results/raw/robust.csv -- {SA, Tabu, SD} on a reduced grid; used for the
-                            solver-robustness claim.
+  results/raw/main.csv   -- SA, full grid: 5 families x 5 sizes x 20 instances,
+                            slack over mu, unbalanced over (mu, kappa).
+  results/raw/robust.csv -- {SA, Tabu, SD} on a reduced grid at the frozen
+                            calibrated kappa (needs calibration.json).
+
+Instances 0..9 of every (family, size) are the training split and 10..19 are
+held out; nothing downstream fits on held-out instances.
 """
 from __future__ import annotations
 
 import argparse
 import time
-from pathlib import Path
+from multiprocessing import Pool
 
 import numpy as np
 import pandas as pd
 
+import config as C
 import problems as P
 import qubo as Q
 import solvers as S
 from metrics import evaluate
 
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "results" / "raw"
 
-RHOS = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0]
-SIZES = [10, 15, 20, 25, 30]
-PROBLEMS = ["KP", "MKP", "SC"]
-FORMS = ["slack", "unbalanced"]
-BASE_SEED = 7_000_000
-NUM_READS = 100
-
-
-def make_instance(problem: str, n: int, k: int):
-    seed = BASE_SEED + 1009 * hash_str(problem) + 1000 * n + k
-    return P.GENERATORS[problem](n, seed % (2**31)), seed % (2**31)
-
-
-def hash_str(s: str) -> int:
-    return sum((i + 1) * ord(ch) for i, ch in enumerate(s))
-
-
-def run_grid(problems, sizes, n_instances, rhos, forms, solver_list,
-             num_reads, tag: str) -> Path:
+def _instance_rows(args):
+    problem, n, k, mus, kappas, solver_list, num_reads, base = args
+    prob, seed = C.make_instance(problem, n, k, base)
+    opt, _ = P.exact_solve(prob)
+    if opt == 0:
+        return []
+    feat = prob.features()
     rows = []
+    jobs = [("slack", mu, np.nan) for mu in mus]
+    jobs += [("unbalanced", mu, kap) for kap in kappas for mu in mus]
+    for form, mu, kap in jobs:
+        bqm, labels, nvars = Q.BUILDERS[form](
+            prob, mu, kappa=None if np.isnan(kap) else kap)
+        for solver in solver_list:
+            ss = S.sample(bqm, solver, num_reads=num_reads, seed=1234 + k)
+            m = evaluate(prob, ss, labels, opt)
+            rows.append({
+                "problem": problem, "ctype": C.CTYPE[problem], "n": n,
+                "instance": k, "seed": seed, "formulation": form,
+                "solver": solver, "mu": mu, "kappa": kap, "opt": opt,
+                "c_max": prob.c_max, "num_vars": nvars,
+                "feasibility_rate": m["feasibility_rate"],
+                "expected_ratio": m["expected_ratio"],
+                "best_ratio": m["best_ratio"],
+                "found_feasible": m["found_feasible"],
+                **{f"feat_{kk}": vv for kk, vv in feat.items()},
+            })
+    return rows
+
+
+def run_grid(problems, sizes, instances, mus, kappas, solver_list,
+             num_reads, tag, base=C.BASE_SEED, procs=None):
     t0 = time.time()
-    total = (len(problems) * len(sizes) * n_instances * len(rhos)
-             * len(forms) * len(solver_list))
-    done = 0
-    for problem in problems:
-        for n in sizes:
-            for k in range(n_instances):
-                prob, seed = make_instance(problem, n, k)
-                opt, _ = P.exact_solve(prob)
-                if opt == 0:           # degenerate (e.g. empty cover) -> skip
-                    continue
-                feat = prob.features()
-                nv = Q.num_variables(prob)
-                for form in forms:
-                    for rho in rhos:
-                        bqm, labels, nvars = Q.BUILDERS[form](prob, rho)
-                        for solver in solver_list:
-                            ss = S.sample(bqm, solver, num_reads=num_reads,
-                                          seed=1234 + k)
-                            m = evaluate(prob, ss, labels, opt)
-                            rows.append({
-                                "problem": problem, "n": n, "instance": k,
-                                "seed": seed, "formulation": form,
-                                "solver": solver, "rho": rho,
-                                "opt": opt, "c_max": prob.c_max,
-                                "num_vars": nvars,
-                                "feasibility_rate": m["feasibility_rate"],
-                                "expected_ratio": m["expected_ratio"],
-                                "best_ratio": m["best_ratio"],
-                                "found_feasible": m["found_feasible"],
-                                **{f"feat_{kk}": vv for kk, vv in feat.items()},
-                            })
-                            done += 1
-                if done and (done % 500 < len(forms) * len(rhos)):
-                    el = time.time() - t0
-                    eta = (total - done) / max(done / max(el, 1e-9), 1e-9)
-                    print(f"[{tag}] {done}/{total} {problem} n={n} "
-                          f"el={el:.0f}s eta={eta:.0f}s", flush=True)
-    df = pd.DataFrame(rows)
-    RAW.mkdir(parents=True, exist_ok=True)
-    out = RAW / f"{tag}.csv"
+    jobs = [(p, n, k, mus, kappas, solver_list, num_reads, base)
+            for p in problems for n in sizes for k in instances]
+    rows = []
+    with Pool(procs) as pool:
+        for i, r in enumerate(pool.imap_unordered(_instance_rows, jobs), 1):
+            rows.extend(r)
+            if i % 25 == 0 or i == len(jobs):
+                print(f"[{tag}] {i}/{len(jobs)} instances "
+                      f"({time.time()-t0:.0f}s)", flush=True)
+    df = pd.DataFrame(rows).sort_values(
+        ["problem", "n", "instance", "formulation", "kappa", "mu", "solver"])
+    C.RAW.mkdir(parents=True, exist_ok=True)
+    out = C.RAW / f"{tag}.csv"
     df.to_csv(out, index=False)
     print(f"[{tag}] wrote {len(df)} rows -> {out} in {time.time()-t0:.0f}s")
     return out
@@ -91,32 +77,35 @@ def run_grid(problems, sizes, n_instances, rhos, forms, solver_list,
 
 def run_main(quick=False):
     if quick:
-        return run_grid(["KP", "SC"], [10, 15], 3, [0.05, 0.2, 1.0],
-                        FORMS, ["SA"], 30, "main")
-    return run_grid(PROBLEMS, SIZES, 20, RHOS, FORMS, ["SA"], NUM_READS, "main")
+        return run_grid(["KP", "SC"], [10], range(3), [0.5, 2.0], [0.5], ["SA"], 30,
+                        "main_quick")
+    return run_grid(C.FAMILIES, C.SIZES, range(C.N_INSTANCES), C.MUS, C.KAPPAS,
+                    ["SA"], C.NUM_READS, "main")
 
 
-# Focused penalty grid (the relevant range) and lighter budget keep the
-# multi-solver robustness sweep fast; it only needs enough instances to
-# estimate cross-solver oracle retention, not the full headline grid.
-RHOS_ROBUST = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0]
+# reduced grid for the multi-solver robustness sweep (frozen kappa), on
+# held-out instances only
+ROBUST_SIZES = [10, 20]
+ROBUST_INSTANCES = 8
+ROBUST_READS = 50
 
 
 def run_robust(quick=False):
+    kappa = C.load_calibration()["kappa"]
     if quick:
-        return run_grid(["KP"], [10], 2, [0.05, 0.2], FORMS,
-                        ["SA", "Tabu", "SD"], 30, "robust")
-    return run_grid(PROBLEMS, [10, 20], 8, RHOS_ROBUST, FORMS,
-                    ["SA", "Tabu", "SD"], 50, "robust")
+        return run_grid(["KP"], [10], range(2), [0.5, 2.0], [kappa],
+                        ["SA", "Tabu", "SD"], 30, "robust_quick")
+    return run_grid(C.FAMILIES, ROBUST_SIZES,
+                    range(C.N_TRAIN, C.N_TRAIN + ROBUST_INSTANCES), C.MUS, [kappa],
+                    ["SA", "Tabu", "SD"], ROBUST_READS, "robust")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
-    ap.add_argument("--which", choices=["main", "robust", "both"],
-                    default="both")
+    ap.add_argument("--which", choices=["main", "robust"], default="main")
     args = ap.parse_args()
-    if args.which in ("main", "both"):
+    if args.which == "main":
         run_main(args.quick)
-    if args.which in ("robust", "both"):
+    else:
         run_robust(args.quick)

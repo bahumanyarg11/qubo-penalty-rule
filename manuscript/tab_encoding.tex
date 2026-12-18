@@ -1,0 +1,13 @@
+\begin{table*}[t]\centering\small
+\caption{Held-out encoding comparison with all parameters frozen before evaluation. Mean expected ratio of slack (at its $\hat\mu$) and unbalanced (at $\hat\mu,\hat\kappa$), Cliff's $\delta$ (unbalanced vs.\ slack, $\delta>0$ favours unbalanced) and paired Wilcoxon $p$ over the 50 held-out instances per family. The last three columns repeat the comparison with the stabilizer of the earlier formulation, $\kappa=0.03$ ($\mu$ refitted on training data), and give the variable reduction of the unbalanced encoding.}\label{tab:encoding}
+\begin{tabular}{l cccc cc c}\toprule
+& \multicolumn{4}{c}{Calibrated ($\hat\kappa=1$)} & \multicolumn{2}{c}{$\kappa=0.03$} & \\\cmidrule(lr){2-5}\cmidrule(lr){6-7}
+Family & Slack & Unbal. & $\delta$ & $p$ & Unbal. & $\delta$ & Var.\ red.\ (\%)\\\midrule
+KP & 0.657 & 0.961 & +1.00 & $<10^{-10}$ & 0.815 & +0.81 & 26\\
+MKP & 0.545 & 0.874 & +1.00 & $<10^{-10}$ & 0.212 & -0.99 & 52\\
+SC & 0.425 & 0.645 & +0.44 & $1.1\times10^{-6}$ & 0.235 & -0.69 & 76\\
+WSC & 0.270 & 0.452 & +0.35 & $3.7\times10^{-7}$ & 0.133 & -0.53 & 76\\
+VC & 0.575 & 0.968 & +1.00 & $<10^{-10}$ & 0.596 & +0.06 & 79\\
+\midrule
+All & 0.494 & 0.780 & +0.65 & $<10^{-10}$ &  &  & \\
+\bottomrule\end{tabular}\end{table*}

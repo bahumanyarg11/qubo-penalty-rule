@@ -1,191 +1,150 @@
-"""The normalized penalty-selection rule, fitted and validated out-of-sample.
+"""Out-of-sample evaluation of the frozen penalty calibration.
 
-Contribution: instead of per-instance tuning or machine-learned penalty
-predictors, we show that a *single* normalized multiplier rho_hat (per
-formulation) -- i.e. set the penalty to rho_hat * c_max -- recovers almost all
-of the per-instance oracle performance, and transfers to:
-  * unseen problem classes        (leave-one-problem-out, LOPO)
-  * unseen solvers                (fit on SA, test on Tabu and SD)
-across all instance sizes, beating the textbook rho=1 and large-penalty
-rules of thumb.
+All scenarios evaluate on HELD-OUT instances (index >= N_TRAIN) with
+parameters fitted on training instances only. Three distinct notions of
+transfer are kept separate, as they test different things:
 
-Outputs:
-  results/raw/oracle.csv   -- per-instance oracle rho* and oracle ratio
-  results/raw/rule_eval.csv-- retention/gap for every validation scenario
+  heldout_family : unseen instances, same generator (within-distribution)
+  lofo           : leave-one-family-out within a constraint type; the
+                   calibration is refitted without ANY data of the test family
+                   (genuine cross-generator transfer)
+  cross_solver   : parameters fitted with SA, applied to tabu search and
+                   steepest descent
+plus a 'global' scenario (one mu per encoding for both constraint types).
+
+Outputs (results/raw/):
+  rule_eval.csv          every scenario, with bootstrap 95% CIs on retention
+  oracle.csv             per-instance oracle mu at the frozen kappa
+  bands.csv              near-optimal mu bands (95% / 99% of the peak)
+  kappa_sensitivity.csv  held-out performance of the refitted rule per kappa
 """
 from __future__ import annotations
-
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "results" / "raw"
-PROBLEMS = ["KP", "MKP", "SC"]
-FORMS = ["slack", "unbalanced"]
+import analysis as A
+import config as C
 
 
-def load(name: str) -> pd.DataFrame:
-    return pd.read_csv(RAW / f"{name}.csv")
-
-
-def per_instance_oracle(df: pd.DataFrame) -> pd.DataFrame:
-    """For each (problem,n,instance,formulation,solver): rho maximizing
-    expected_ratio (the per-instance oracle), and that ratio."""
-    keys = ["problem", "n", "instance", "formulation", "solver"]
-    rows = []
-    for key, g in df.groupby(keys):
-        best = g.loc[g["expected_ratio"].idxmax()]
-        rows.append(dict(zip(keys, key),
-                         oracle_rho=best["rho"],
-                         oracle_ratio=best["expected_ratio"]))
-    return pd.DataFrame(rows)
-
-
-def fit_constant(train: pd.DataFrame, formulation: str) -> float:
-    """Single rho_hat = grid value maximizing mean expected_ratio on train."""
-    sub = train[train.formulation == formulation]
-    g = sub.groupby("rho")["expected_ratio"].mean()
-    return float(g.idxmax())
-
-
-def ratio_at(df: pd.DataFrame, formulation: str, rho: float) -> pd.Series:
-    """Per-instance expected_ratio at the grid rho closest to `rho`."""
-    sub = df[df.formulation == formulation].copy()
-    grid = np.sort(sub["rho"].unique())
-    chosen = grid[np.argmin(np.abs(grid - rho))]
-    return sub[sub.rho == chosen].set_index(
-        ["problem", "n", "instance", "solver"])["expected_ratio"]
-
-
-def retention(rule_vals: pd.Series, oracle_vals: pd.Series) -> dict:
-    idx = rule_vals.index.intersection(oracle_vals.index)
-    r, o = rule_vals.loc[idx].to_numpy(), oracle_vals.loc[idx].to_numpy()
-    return {
-        "rule_ratio": float(np.mean(r)),
-        "oracle_ratio": float(np.mean(o)),
-        "retention": float(np.mean(r) / np.mean(o)) if np.mean(o) > 0 else np.nan,
-        "gap": float(np.mean(o) - np.mean(r)),
-        "n_instances": int(len(idx)),
-    }
+def _eval(test, form, mu, kappa, scenario, label, extra=None):
+    orc = A.oracle(test, form, kappa)["oracle_ratio"]
+    rec = A.retention(A.values_at(test, form, mu, kappa), orc)
+    row = dict(scenario=scenario, formulation=form, test=label, mu_hat=mu,
+               kappa=kappa if form == "unbalanced" else np.nan, **rec)
+    for d in (1.0, 10.0):
+        v = A.values_at(test, form, d, kappa)
+        row[f"default{int(d)}_ratio"] = float(v.mean()) if len(v) else np.nan
+    if form == "unbalanced":
+        jo = A.joint_oracle(test)
+        row["joint_oracle_ratio"] = float(jo.mean())
+        row["joint_retention"] = rec["rule_ratio"] / float(jo.mean())
+    if extra:
+        row.update(extra)
+    return row
 
 
 def main():
-    main_df = load("main")          # SA, full grid
-    robust_df = load("robust")      # SA/Tabu/SD, reduced grid
-    oracle = per_instance_oracle(main_df)
-    oracle.to_csv(RAW / "oracle.csv", index=False)
+    df = A.load("main")
+    cal = C.load_calibration()
+    kap = cal["kappa"]
+    train, test = A.train_test(df)
+    rows = []
 
-    results = []
+    # ---- held-out instances, per family and per constraint type ------------
+    for form in C.FORMS:
+        for fam in C.FAMILIES:
+            t = test[test.problem == fam]
+            rows.append(_eval(t, form, C.mu_hat(cal, form, fam), kap,
+                              "heldout_family", fam))
+        for ctype, fams in (("packing", C.PACKING), ("covering", C.COVERING)):
+            t = test[test.problem.isin(fams)]
+            mu = cal["mu"][f"{form}|{ctype}"]
+            rows.append(_eval(t, form, mu, kap, "heldout_type", ctype))
 
-    # ---- Scenario 1: leave-one-problem-out (generalization to new problem) --
-    for form in FORMS:
-        for test_prob in PROBLEMS:
-            train = main_df[main_df.problem != test_prob]
-            test = main_df[main_df.problem == test_prob]
-            rho_hat = fit_constant(train, form)
-            orc = per_instance_oracle(test)
-            orc = orc[orc.formulation == form].set_index(
-                ["problem", "n", "instance", "solver"])["oracle_ratio"]
-            rule_vals = ratio_at(test, form, rho_hat)
-            rec = retention(rule_vals, orc)
-            # baselines: textbook rho=1 and large rho=10
-            base1 = retention(ratio_at(test, form, 1.0), orc)
-            base10 = retention(ratio_at(test, form, 10.0), orc)
-            results.append(dict(scenario="LOPO", formulation=form,
-                                test=test_prob, rho_hat=rho_hat, **rec,
-                                default1_ratio=base1["rule_ratio"],
-                                default10_ratio=base10["rule_ratio"]))
+    # ---- leave-one-family-out: refit WITHOUT the test family ---------------
+    for fam in C.FAMILIES:
+        cal_l = A.fit_calibration(train[train.problem != fam])
+        t = test[test.problem == fam]
+        for form in C.FORMS:
+            mu = cal_l["mu"][f"{form}|{C.CTYPE[fam]}"]
+            rows.append(_eval(t, form, mu, cal_l["kappa"], "lofo", fam,
+                              {"train_families": "+".join(
+                                  f for f in C.FAMILIES if f != fam)}))
 
-    # ---- Scenario 1b: within-constraint-type transfer -----------------------
-    # Packing (KP<->MKP) leave-one-out, and covering (SC) self-holdout. This is
-    # the per-constraint-type rule: one constant for packing, one for covering.
-    PACKING = ["KP", "MKP"]
-    for form in FORMS:
-        for test_prob in PACKING:
-            train = main_df[main_df.problem.isin(
-                [p for p in PACKING if p != test_prob])]
-            test = main_df[main_df.problem == test_prob]
-            rho_hat = fit_constant(train, form)
-            orc = per_instance_oracle(test)
-            orc = orc[orc.formulation == form].set_index(
-                ["problem", "n", "instance", "solver"])["oracle_ratio"]
-            rec = retention(ratio_at(test, form, rho_hat), orc)
-            results.append(dict(scenario="packing_lopo", formulation=form,
-                                test=test_prob, rho_hat=rho_hat, **rec))
-        # covering self-holdout (train on half the SC instances)
-        sc = main_df[main_df.problem == "SC"]
-        rho_hat = fit_constant(sc[sc.instance < 10], form)
-        test = sc[sc.instance >= 10]
-        orc = per_instance_oracle(test)
-        orc = orc[orc.formulation == form].set_index(
-            ["problem", "n", "instance", "solver"])["oracle_ratio"]
-        rec = retention(ratio_at(test, form, rho_hat), orc)
-        results.append(dict(scenario="covering_holdout", formulation=form,
-                            test="SC", rho_hat=rho_hat, **rec))
+    # ---- one global mu per encoding (both constraint types) ----------------
+    for form in C.FORMS:
+        mu = A.fit_mu(train, form, kap)
+        for ctype, fams in (("packing", C.PACKING), ("covering", C.COVERING)):
+            t = test[test.problem.isin(fams)]
+            rows.append(_eval(t, form, mu, kap, "global", ctype))
 
-    # ---- Scenario 1c: per-constraint-type holdout (the recommended rule) ----
-    # One constant per type, fit on half the instances (pooled within type),
-    # tested on the other half across all sizes and problems of that type.
-    TYPES = {"packing": ["KP", "MKP"], "covering": ["SC"]}
-    for form in FORMS:
-        for tname, probs in TYPES.items():
-            d = main_df[main_df.problem.isin(probs)]
-            rho_hat = fit_constant(d[d.instance < 10], form)
-            test = d[d.instance >= 10]
-            orc = per_instance_oracle(test)
-            orc = orc[orc.formulation == form].set_index(
-                ["problem", "n", "instance", "solver"])["oracle_ratio"]
-            rec = retention(ratio_at(test, form, rho_hat), orc)
-            base1 = retention(ratio_at(test, form, 1.0), orc)
-            base10 = retention(ratio_at(test, form, 10.0), orc)
-            results.append(dict(scenario="type_holdout", formulation=form,
-                                test=tname, rho_hat=rho_hat, **rec,
-                                default1_ratio=base1["rule_ratio"],
-                                default10_ratio=base10["rule_ratio"]))
+    # ---- cross-solver: SA-fitted parameters on tabu / steepest descent -----
+    try:
+        rob = A.load("robust")
+    except FileNotFoundError:
+        rob = None
+    if rob is not None:
+        for form in C.FORMS:
+            for solver in ["SA", "Tabu", "SD"]:
+                for ctype, fams in (("packing", C.PACKING),
+                                    ("covering", C.COVERING)):
+                    t = rob[(rob.solver == solver) & rob.problem.isin(fams)]
+                    mu = cal["mu"][f"{form}|{ctype}"]
+                    rows.append(_eval(t, form, mu, kap, "cross_solver",
+                                      f"{solver}|{ctype}"))
 
-    # ---- Scenario 2: cross-solver transfer (fit on SA, test on Tabu/SD) -----
-    sa = robust_df[robust_df.solver == "SA"]
-    for form in FORMS:
-        rho_hat = fit_constant(sa, form)
-        for solver in ["SA", "Tabu", "SD"]:
-            test = robust_df[robust_df.solver == solver]
-            orc = per_instance_oracle(test)
-            orc = orc[orc.formulation == form].set_index(
-                ["problem", "n", "instance", "solver"])["oracle_ratio"]
-            rule_vals = ratio_at(test, form, rho_hat)
-            rec = retention(rule_vals, orc)
-            results.append(dict(scenario="cross_solver", formulation=form,
-                                test=solver, rho_hat=rho_hat, **rec))
+    out = pd.DataFrame(rows)
+    out.to_csv(C.RAW / "rule_eval.csv", index=False)
 
-    # ---- Scenario 3: global single constant (all data, train/test split) ----
-    for form in FORMS:
-        train = main_df[main_df.instance < 10]
-        test = main_df[main_df.instance >= 10]
-        rho_hat = fit_constant(train, form)
-        orc = per_instance_oracle(test)
-        orc = orc[orc.formulation == form].set_index(
-            ["problem", "n", "instance", "solver"])["oracle_ratio"]
-        rec = retention(ratio_at(test, form, rho_hat), orc)
-        base1 = retention(ratio_at(test, form, 1.0), orc)
-        results.append(dict(scenario="holdout", formulation=form, test="all",
-                            rho_hat=rho_hat, **rec,
-                            default1_ratio=base1["rule_ratio"]))
+    # ---- per-instance oracle (all instances) at the frozen kappa -----------
+    orc = []
+    for form in C.FORMS:
+        o = A.oracle(df, form, kap).reset_index()
+        o["formulation"] = form
+        orc.append(o)
+    pd.concat(orc).to_csv(C.RAW / "oracle.csv", index=False)
 
-    out = pd.DataFrame(results)
-    out.to_csv(RAW / "rule_eval.csv", index=False)
-    pd.set_option("display.width", 160)
-    print("\n=== Penalty-rule validation ===")
-    print(out.to_string(index=False))
+    # ---- near-optimal bands on held-out instances ---------------------------
+    brows = []
+    for form in C.FORMS:
+        for fam in C.FAMILIES + ["packing", "covering"]:
+            sub = (test[test.ctype == fam] if fam in ("packing", "covering")
+                   else test[test.problem == fam])
+            cv = A.curve(sub, form, kap)
+            lo95, hi95, k95 = A.band(cv, 0.95)
+            lo99, hi99, k99 = A.band(cv, 0.99)
+            brows.append(dict(formulation=form, group=fam,
+                              best_mu=float(cv.idxmax()), peak=float(cv.max()),
+                              b95_lo=lo95, b95_hi=hi95, b95_n=k95,
+                              b99_lo=lo99, b99_hi=hi99, b99_n=k99))
+    pd.DataFrame(brows).to_csv(C.RAW / "bands.csv", index=False)
 
-    print("\nFitted universal multipliers (train on all main data):")
-    for form in FORMS:
-        print(f"  {form:11s} rho_hat = {fit_constant(main_df, form):g}")
-    print("\nOracle rho* stability (median per problem x formulation):")
-    piv = oracle.pivot_table(index="problem", columns="formulation",
-                             values="oracle_rho", aggfunc="median")
-    print(piv.to_string())
+    # ---- kappa sensitivity: refit mu(kappa) on train, score on held-out ----
+    krows = []
+    for k in sorted(df.kappa.dropna().unique()):
+        for ctype, fams in (("packing", C.PACKING), ("covering", C.COVERING)):
+            tr = train[train.problem.isin(fams)]
+            te = test[test.problem.isin(fams)]
+            mu = A.fit_mu(tr, "unbalanced", k)
+            rec = A.retention(A.values_at(te, "unbalanced", mu, k),
+                              A.joint_oracle(te))
+            sel = A.select(te, "unbalanced", k)
+            feas = sel[np.isclose(sel.mu, mu)]["feasibility_rate"].mean()
+            krows.append(dict(kappa=float(k), h_star=1 / (2 * k), ctype=ctype,
+                              mu_hat=mu, rule_ratio=rec["rule_ratio"],
+                              joint_oracle_ratio=rec["oracle_ratio"],
+                              retention=rec["retention"],
+                              ret_lo=rec["ret_lo"], ret_hi=rec["ret_hi"],
+                              feasibility=float(feas)))
+    pd.DataFrame(krows).to_csv(C.RAW / "kappa_sensitivity.csv", index=False)
+
+    pd.set_option("display.width", 220)
+    cols = ["scenario", "formulation", "test", "mu_hat", "kappa", "rule_ratio",
+            "oracle_ratio", "retention", "ret_lo", "ret_hi"]
+    print(out[cols].to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+    print(pd.DataFrame(krows).to_string(index=False,
+                                        float_format=lambda x: f"{x:.3f}"))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,28 @@
+{
+  "kappa": 1.0,
+  "mu": {
+    "slack|covering": 2.0,
+    "unbalanced|covering": 1.0,
+    "slack|packing": 20.0,
+    "unbalanced|packing": 2.0
+  },
+  "kappa_score": {
+    "0.03": 0.3953697496388987,
+    "0.1": 0.5471792210548889,
+    "0.3": 0.7218834387623516,
+    "0.5": 0.7790300881448804,
+    "1.0": 0.8003611606771419,
+    "2.0": 0.5332896722174474
+  },
+  "joint": {
+    "covering": {
+      "kappa": 1.0,
+      "mu": 1.0
+    },
+    "packing": {
+      "kappa": 0.5,
+      "mu": 2.0
+    }
+  },
+  "protocol": "fit on instances 0..9 of every family and size; SA, 100 reads"
+}

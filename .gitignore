@@ -14,3 +14,12 @@ results/*.log
 paper/
 .DS_Store
 scratchpad/
+
+# confidential review material and submission packages (never public)
+submission/
+QST-*
+*.zip
+manuscript/*.pdf
+manuscript/main_highlighted.tex
+results/*.log
+results/chain.sh

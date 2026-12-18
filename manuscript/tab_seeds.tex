@@ -1,0 +1,12 @@
+\begin{table*}[t]\centering\small
+\caption{Solver-seed versus instance uncertainty of the oracle multiplier (8 SA seeds per instance, $n\in\{10,20\}$, 8 held-out instances per size). Seed/Inst.: shares (\%) of $\mathrm{Var}(\log_{10}\mu^\star)$ from the law of total variance; Stable: share of instances whose argmax is identical for all seeds; $\mathcal B_{95}$: multipliers within 95\% of the seed-averaged peak; Boot.: modal fitted $\hat\mu$ (and its frequency) under 1000 bootstrap resamples of the seeds.}
+\label{tab:seeds}
+\begin{tabular}{l ccccc ccccc}\toprule
+& \multicolumn{5}{c}{Slack} & \multicolumn{5}{c}{Unbalanced}\\\cmidrule(lr){2-6}\cmidrule(lr){7-11}
+Family & Seed & Inst. & Stable & $\mathcal B_{95}$ & Boot. & Seed & Inst. & Stable & $\mathcal B_{95}$ & Boot.\\\midrule
+KP & 7 & 93 & 25 & [20, 50] & 20 (100\%) & 6 & 94 & 81 & [2, 2] & 2 (100\%)\\
+MKP & 26 & 74 & 12 & [5, 10] & 5 (100\%) & 8 & 92 & 44 & [1, 2] & 2 (100\%)\\
+SC & 25 & 75 & 19 & [1, 2] & 2 (91\%) & 25 & 75 & 19 & [1, 10] & 2 (98\%)\\
+WSC & 7 & 93 & 69 & [1, 1] & 1 (100\%) & 23 & 77 & 12 & [1, 5] & 1 (97\%)\\
+VC & 23 & 77 & 6 & [2, 2] & 2 (100\%) & 8 & 92 & 88 & [0.5, 1] & 0.5 (100\%)\\
+\bottomrule\end{tabular}\end{table*}

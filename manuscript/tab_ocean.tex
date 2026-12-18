@@ -1,0 +1,9 @@
+\begin{table}[t]\centering\small
+\caption{The frozen calibration inside D-Wave Ocean's own inequality encoder (\texttt{add\_linear\_inequality\_constraint}) on held-out instances of all five families ($n\le20$). Rule: row-normalized multipliers from $(\hat\mu,\hat\kappa)$. Raw $c_{\max}$ / $10c_{\max}$: the Lagrange multiplier set to $c_{\max}$ or $10c_{\max}$ on the library's raw residual (unbalanced: $\lambda_2/\lambda_1=0.03$). Ret.: rule/oracle (\%).}\label{tab:ocean}
+\begin{tabular}{llcccccc}\toprule
+Enc. & Type & $\hat\mu$ & Rule & Raw $c_{\max}$ & Raw $10c_{\max}$ & Oracle & Ret.\\\midrule
+slack & packing & 20 & \textbf{0.589} & 0.522 & 0.495 & 0.664 & 89\\
+slack & covering & 2 & \textbf{0.520} & 0.527 & 0.463 & 0.615 & 84\\
+unbalanced & packing & 2 & \textbf{0.906} & 0.708 & 0.585 & 0.952 & 95\\
+unbalanced & covering & 1 & \textbf{0.796} & 0.323 & 0.317 & 0.834 & 95\\
+\bottomrule\end{tabular}\end{table}

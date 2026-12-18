@@ -1,78 +1,113 @@
-"""Size-invariance check beyond the main grid: n = 40 and 50.
+"""Size extrapolation beyond the calibration range: n = 40 and 50.
 
-The main sweep runs n<=30 (kept there so the slack encoding stays QAOA-simulable
-and the exact optima are cheap). To answer the natural "does the constant survive
-at larger sizes?" question, this script re-confirms, on fresh larger instances,
-that the recommended per-type rho_hat still retains almost all of the per-instance
-oracle expected ratio -- with exact optima (CBC solves these in <0.1 s) as ground
-truth. Writes results/raw/large_n.csv and a one-line retention summary/macro.
+The calibration is fitted on n <= 30. Here fresh instances of all five
+families at n = 40, 50 are solved over the full mu grid (frozen kappa) with
+exact optima as ground truth, and we report the retention of the frozen
+mu_hat relative to the per-instance oracle, for both encodings.
+
+Outputs: results/raw/large_n.csv, results/raw/large_n_summary.csv
 """
 from __future__ import annotations
 
-import time
-from pathlib import Path
+from multiprocessing import Pool
 
 import numpy as np
 import pandas as pd
 
+import analysis as A
+import config as C
 import problems as P
 import qubo as Q
 import solvers as S
 from metrics import evaluate
 
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "results" / "raw"
-
 SIZES = [40, 50]
-RHOS = [0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0]
 N_INST = 8
-NUM_READS = 100
 BASE = 9_200_000
-# recommended encoding + normalized multiplier per problem (from the paper's rule)
-RECO = {"KP": ("unbalanced", 0.1), "MKP": ("unbalanced", 0.1),
-        "SC": ("slack", 1.0)}
 
 
-def run():
+def _rows(args):
+    problem, n, k, kap = args
+    inst, _ = C.make_instance(problem, n, k, base=BASE)
+    opt, _ = P.exact_solve(inst)
+    if opt == 0:
+        return []
     rows = []
-    t0 = time.time()
-    for prob_name, (form, rho_hat) in RECO.items():
-        for n in SIZES:
-            for k in range(N_INST):
-                inst = P.GENERATORS[prob_name](n, BASE + 1000 * n + k)
-                opt, _ = P.exact_solve(inst)
-                if opt == 0:
-                    continue
-                for rho in RHOS:
-                    bqm, labels, _ = Q.BUILDERS[form](inst, rho)
-                    ss = S.sample(bqm, "SA", num_reads=NUM_READS, seed=1 + k)
-                    m = evaluate(inst, ss, labels, opt)
-                    rows.append({"problem": prob_name, "formulation": form,
-                                 "n": n, "instance": k, "rho": rho,
-                                 "is_rho_hat": abs(rho - rho_hat) < 1e-9,
-                                 "expected_ratio": m["expected_ratio"]})
-            print(f"[large_n] {prob_name} n={n} ({time.time()-t0:.0f}s)", flush=True)
+    for form in C.FORMS:
+        for mu in C.MUS:
+            bqm, labels, _ = Q.BUILDERS[form](inst, mu, kappa=kap)
+            ss = S.sample(bqm, "SA", num_reads=C.NUM_READS, seed=1 + k)
+            m = evaluate(inst, ss, labels, opt)
+            rows.append({"problem": problem, "ctype": C.CTYPE[problem],
+                         "formulation": form, "n": n, "instance": k, "mu": mu,
+                         "kappa": kap if form == "unbalanced" else np.nan,
+                         "expected_ratio": m["expected_ratio"],
+                         "feasibility_rate": m["feasibility_rate"]})
+    return rows
+
+
+KAPPA_SENS = [0.3, 0.5, 1.0]
+
+
+def _kappa_rows(args):
+    problem, n, k = args
+    inst, _ = C.make_instance(problem, n, k, base=BASE)
+    opt, _ = P.exact_solve(inst)
+    if opt == 0:
+        return []
+    rows = []
+    for kap in KAPPA_SENS:
+        for mu in C.MUS:
+            bqm, labels, _ = Q.build_unbalanced(inst, mu, kappa=kap)
+            m = evaluate(inst, S.sample(bqm, "SA", num_reads=C.NUM_READS,
+                                        seed=1 + k), labels, opt)
+            rows.append({"problem": problem, "n": n, "instance": k,
+                         "kappa": kap, "mu": mu,
+                         "expected_ratio": m["expected_ratio"]})
+    return rows
+
+
+def kappa_sensitivity():
+    """Post-hoc: unbalanced over (mu, kappa) at n = 40, 50 (all families).
+    Not used for calibration; reported to expose size dependence of kappa."""
+    jobs = [(p, n, k) for p in C.FAMILIES for n in SIZES for k in range(N_INST)]
+    rows = []
+    with Pool() as pool:
+        for r in pool.imap_unordered(_kappa_rows, jobs):
+            rows.extend(r)
     df = pd.DataFrame(rows)
-    df.to_csv(RAW / "large_n.csv", index=False)
-    return df
+    df.to_csv(C.RAW / "large_n_kappa.csv", index=False)
+    best = (df.groupby(["problem", "n", "kappa", "mu"])["expected_ratio"].mean()
+              .groupby(["problem", "n", "kappa"]).max().unstack())
+    print(best.round(3).to_string())
 
 
-def summarize(df: pd.DataFrame) -> pd.DataFrame:
-    keys = ["problem", "n", "instance"]
+def main():
+    cal = C.load_calibration()
+    jobs = [(p, n, k, cal["kappa"]) for p in C.FAMILIES for n in SIZES
+            for k in range(N_INST)]
+    rows = []
+    with Pool() as pool:
+        for r in pool.imap_unordered(_rows, jobs):
+            rows.extend(r)
+    df = pd.DataFrame(rows)
+    df.to_csv(C.RAW / "large_n.csv", index=False)
     out = []
-    for (prob, n), g in df.groupby(["problem", "n"]):
-        oracle = g.loc[g.groupby(keys)["expected_ratio"].idxmax()]["expected_ratio"].mean()
-        rule = g[g.is_rho_hat]["expected_ratio"].mean()
-        out.append({"problem": prob, "n": n, "rule_ratio": rule,
-                    "oracle_ratio": oracle,
-                    "retention": rule / oracle if oracle > 0 else np.nan})
-    return pd.DataFrame(out)
+    for (prob, n, form), g in df.groupby(["problem", "n", "formulation"]):
+        mu = C.mu_hat(cal, form, prob)
+        rec = A.retention(g[np.isclose(g.mu, mu)].set_index(A.KEYS)["expected_ratio"],
+                          g.groupby(A.KEYS)["expected_ratio"].max())
+        out.append({"problem": prob, "n": n, "formulation": form, "mu_hat": mu,
+                    **rec})
+    res = pd.DataFrame(out)
+    res.to_csv(C.RAW / "large_n_summary.csv", index=False)
+    pd.set_option("display.width", 200)
+    print(res.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
 
 
 if __name__ == "__main__":
-    df = run()
-    res = summarize(df)
-    pd.set_option("display.width", 160)
-    print("\n=== Size-invariance at n=40,50 (recommended encoding at rho_hat) ===")
-    print(res.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
-    print(f"\nMin retention across problems/sizes: {100*res['retention'].min():.0f}%")
+    import sys
+    if "--kappa" in sys.argv:
+        kappa_sensitivity()
+    else:
+        main()

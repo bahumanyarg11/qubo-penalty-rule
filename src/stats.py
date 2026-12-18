@@ -1,96 +1,95 @@
-"""Statistical comparison of formulations with significance and effect sizes.
+"""Held-out comparison of the two encodings, per family, with frozen parameters.
 
-For each problem, compares the unbalanced vs slack formulation at each one's
-fitted multiplier rho_hat, paired by instance:
-  * Wilcoxon signed-rank test (paired, non-parametric)
-  * Cliff's delta effect size
-  * bootstrap 95% CIs of the mean expected_ratio
-Also reports the QUBO variable-count reduction of unbalanced vs slack.
+For every family the slack encoding at its calibrated mu_hat is compared with
+the unbalanced encoding at its calibrated (mu_hat, kappa_hat), paired by
+held-out instance: paired Wilcoxon signed-rank test, Cliff's delta, bootstrap
+95% CIs. The same comparison is repeated with the unbalanced stabilizer at
+kappa = 0.03 (refitting mu on training data at that kappa), which reproduces
+the regime of the earlier objective-only formulation.
+
+Outputs: results/raw/stats_formulation.csv, results/raw/stats_varcount.csv
 """
 from __future__ import annotations
-
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
-from rule import fit_constant, load, ratio_at
-
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "results" / "raw"
-PROBLEMS = ["KP", "MKP", "SC"]
+import analysis as A
+import config as C
 
 
-def cliffs_delta(a, b) -> float:
-    a, b = np.asarray(a), np.asarray(b)
-    gt = sum((x > b).sum() for x in a)
-    lt = sum((x < b).sum() for x in a)
-    return (gt - lt) / (len(a) * len(b))
-
-
-def delta_label(d: float) -> str:
-    ad = abs(d)
-    return ("negligible" if ad < 0.147 else "small" if ad < 0.33
-            else "medium" if ad < 0.474 else "large")
-
-
-def boot_ci(x, n=5000, seed=0):
-    x = np.asarray([v for v in x if np.isfinite(v)])
-    rng = np.random.default_rng(seed)
-    m = x[rng.integers(0, len(x), (n, len(x)))].mean(1)
-    return x.mean(), np.quantile(m, 0.025), np.quantile(m, 0.975)
+def compare(test, fam, mu_s, mu_u, kappa):
+    d = test[test.problem == fam]
+    s = A.values_at(d, "slack", mu_s)
+    u = A.values_at(d, "unbalanced", mu_u, kappa)
+    idx = s.index.intersection(u.index)
+    s, u = s.loc[idx].to_numpy(), u.loc[idx].to_numpy()
+    try:
+        p = float(stats.wilcoxon(u, s).pvalue)
+    except ValueError:
+        p = np.nan
+    dl = A.cliffs_delta(u, s)
+    sm, slo, shi = A.boot_mean(s)
+    um, ulo, uhi = A.boot_mean(u)
+    fs = A.select(d, "slack")
+    fu = A.select(d, "unbalanced", kappa)
+    return dict(problem=fam, ctype=C.CTYPE[fam], kappa=kappa, n_pairs=len(idx),
+                slack_mu=mu_s, unb_mu=mu_u,
+                slack_mean=sm, slack_lo=slo, slack_hi=shi,
+                unb_mean=um, unb_lo=ulo, unb_hi=uhi, improve_pts=um - sm,
+                slack_feas=float(fs[np.isclose(fs.mu, mu_s)].feasibility_rate.mean()),
+                unb_feas=float(fu[np.isclose(fu.mu, mu_u)].feasibility_rate.mean()),
+                wilcoxon_p=p, cliffs_delta=dl, effect=A.delta_label(dl))
 
 
 def main():
-    df = load("main")
-    # Strict out-of-sample protocol (Reviewer 1 Major Concern 6):
-    # Fit coefficients ONLY on training instances (index < 10), freeze them,
-    # and evaluate on the held-out test instances (index >= 10).
-    train_df = df[df.instance < 10]
-    test_df = df[df.instance >= 10]
-
-    rho_slack = fit_constant(train_df, "slack")
-    rho_unb = fit_constant(train_df, "unbalanced")
-
-    rows, var_rows = [], []
-    for prob in PROBLEMS:
-        d = test_df[test_df.problem == prob]
-        s = ratio_at(d, "slack", rho_slack)
-        u = ratio_at(d, "unbalanced", rho_unb)
+    df = A.load("main")
+    cal = C.load_calibration()
+    train, test = A.train_test(df)
+    rows = []
+    for fam in C.FAMILIES:
+        rows.append(dict(regime="calibrated", **compare(
+            test, fam, C.mu_hat(cal, "slack", fam),
+            C.mu_hat(cal, "unbalanced", fam), cal["kappa"])))
+    # earlier regime: kappa = 0.03, mu refitted per type on train at that kappa
+    for fam in C.FAMILIES:
+        tr = train[train.ctype == C.CTYPE[fam]]
+        mu_old = A.fit_mu(tr, "unbalanced", 0.03)
+        rows.append(dict(regime="kappa0.03", **compare(
+            test, fam, C.mu_hat(cal, "slack", fam), mu_old, 0.03)))
+    # pooled over all families (calibrated)
+    s_all, u_all = [], []
+    for fam in C.FAMILIES:
+        d = test[test.problem == fam]
+        s = A.values_at(d, "slack", C.mu_hat(cal, "slack", fam))
+        u = A.values_at(d, "unbalanced", C.mu_hat(cal, "unbalanced", fam),
+                        cal["kappa"])
         idx = s.index.intersection(u.index)
-        s, u = s.loc[idx].to_numpy(), u.loc[idx].to_numpy()
-        try:
-            w_stat, p = stats.wilcoxon(u, s)
-        except ValueError:
-            w_stat, p = np.nan, np.nan
-        d_eff = cliffs_delta(u, s)
-        sm, slo, shi = boot_ci(s)
-        um, ulo, uhi = boot_ci(u)
-        rows.append({
-            "problem": prob, "n_pairs": len(idx),
-            "slack_mean": sm, "slack_ci": f"[{slo:.3f},{shi:.3f}]",
-            "unb_mean": um, "unb_ci": f"[{ulo:.3f},{uhi:.3f}]",
-            "improve_pts": um - sm,
-            "wilcoxon_p": p, "cliffs_delta": d_eff,
-            "effect": delta_label(d_eff),
-        })
-        # variable counts
-        vc = d.groupby("formulation")["num_vars"].mean()
-        var_rows.append({"problem": prob,
-                         "slack_vars": vc["slack"], "unb_vars": vc["unbalanced"],
-                         "reduction_pct": 100 * (vc["slack"] - vc["unbalanced"]) / vc["slack"]})
-
+        s_all += list(s.loc[idx]); u_all += list(u.loc[idx])
+    p = float(stats.wilcoxon(u_all, s_all).pvalue)
+    dl = A.cliffs_delta(u_all, s_all)
+    rows.append(dict(regime="calibrated", problem="All", ctype="all",
+                     kappa=cal["kappa"], n_pairs=len(s_all),
+                     slack_mean=float(np.mean(s_all)),
+                     unb_mean=float(np.mean(u_all)),
+                     improve_pts=float(np.mean(u_all) - np.mean(s_all)),
+                     wilcoxon_p=p, cliffs_delta=dl, effect=A.delta_label(dl)))
     res = pd.DataFrame(rows)
-    varc = pd.DataFrame(var_rows)
-    res.to_csv(RAW / "stats_formulation.csv", index=False)
-    varc.to_csv(RAW / "stats_varcount.csv", index=False)
-    pd.set_option("display.width", 200)
-    print(f"rho_hat(slack)={rho_slack:g}  rho_hat(unbalanced)={rho_unb:g}\n")
-    print("Formulation comparison (unbalanced vs slack, paired by instance):")
-    print(res.to_string(index=False))
-    print("\nQUBO variable-count reduction (unbalanced vs slack):")
-    print(varc.to_string(index=False))
+    res.to_csv(C.RAW / "stats_formulation.csv", index=False)
+
+    var_rows = []
+    for fam in C.FAMILIES:
+        d = df[df.problem == fam]
+        vc = d.groupby("formulation")["num_vars"].mean()
+        var_rows.append({"problem": fam, "slack_vars": vc["slack"],
+                         "unb_vars": vc["unbalanced"],
+                         "reduction_pct": 100 * (vc["slack"] - vc["unbalanced"])
+                         / vc["slack"]})
+    pd.DataFrame(var_rows).to_csv(C.RAW / "stats_varcount.csv", index=False)
+    pd.set_option("display.width", 240)
+    print(res.to_string(index=False, float_format=lambda x: f"{x:.3g}"))
+    print(pd.DataFrame(var_rows).to_string(index=False))
 
 
 if __name__ == "__main__":

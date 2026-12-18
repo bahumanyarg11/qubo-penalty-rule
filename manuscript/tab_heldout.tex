@@ -1,0 +1,12 @@
+\begin{table*}[t]\centering\small
+\caption{Held-out evaluation with the frozen calibration ($\hat\kappa=1$). For each family and encoding: the per-type $\hat\mu$, the mean held-out expected ratio of the frozen rule and of the per-instance oracle (best grid $\mu$), retention with a 95\% bootstrap interval, and retention when the calibration is refitted without any data from the test family (LOFO). 10 held-out instances per size, five sizes.}
+\label{tab:heldout}
+\begin{tabular}{ll ccccc ccccc}\toprule
+& & \multicolumn{5}{c}{Slack} & \multicolumn{5}{c}{Unbalanced}\\\cmidrule(lr){3-7}\cmidrule(lr){8-12}
+Family & Type & $\hat\mu$ & Rule & Oracle & Ret.\ (\%) & LOFO & $\hat\mu$ & Rule & Oracle & Ret.\ (\%) & LOFO\\\midrule
+KP & packing & 20 & 0.657 & 0.703 & 93 [90,96] & 69 & 2 & 0.961 & 0.977 & 98 [98,99] & 89\\
+MKP & packing & 20 & 0.545 & 0.620 & 88 [85,90] & 88 & 2 & 0.874 & 0.912 & 96 [94,97] & 96\\
+SC & covering & 2 & 0.425 & 0.497 & 86 [82,88] & 86 & 1 & 0.645 & 0.722 & 89 [85,93] & 89\\
+WSC & covering & 2 & 0.270 & 0.445 & 61 [53,68] & 61 & 1 & 0.452 & 0.525 & 86 [79,91] & 86\\
+VC & covering & 2 & 0.575 & 0.659 & 87 [84,90] & 75 & 1 & 0.968 & 0.985 & 98 [98,99] & 83\\
+\bottomrule\end{tabular}\end{table*}

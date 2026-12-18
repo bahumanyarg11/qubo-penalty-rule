@@ -1,131 +1,113 @@
-"""Minimum spectral gap of the annealing Hamiltonian vs penalty weight.
+"""Minimum spectral gap of the annealing Hamiltonian at a FIXED energy budget.
 
-For quantum annealing the relevant figure of merit is the minimum spectral gap
-along the anneal path
-    H(s) = (1-s) H_drive + s H_C,   H_drive = -sum_j X_j,
-where H_C is the (diagonal) QUBO cost Hamiltonian. The adiabatic runtime scales
-as 1/Delta_min^2, so a larger minimum gap means faster, more reliable annealing.
+A physical annealer programs the problem Hamiltonian within a bounded control
+range. We therefore rescale the diagonal cost Hamiltonian to unit spectral
+range BEFORE forming the anneal path,
+    H(s) = (1 - s) H_drive + s H~_C,   H~_C = (H_C - E_min) / (E_max - E_min),
+    H_drive = -sum_j X_j,
+and compute Delta_min = min_s [E_1(s) - E_0(s)] by exact diagonalization
+(N <= 10). Because the rescaling is applied to the Hamiltonian, not to the
+gap afterwards, changes of the penalty move the avoided crossing consistently.
 
-We compute Delta_min(rho) for small instances to test two claims:
-  (i)  the gap is largest in the same normalized-penalty band as the rule's
-       rho_hat (the rule transfers to the annealing mechanism, not just to SA);
-  (ii) the unbalanced encoding has a larger gap than slack at matched settings
-       (it is easier to anneal), consistent with the qubit/gate savings.
+Convergence: the gap curve is evaluated on a 201-point grid in s in
+[0.02, 0.98]; minima on its 21/51/101-point sub-grids are recorded, and the
+201-point minimum is refined by bounded Brent minimization on the bracketing
+interval. All five values are stored for every row.
 
-Pure NumPy/SciPy; only the lowest two eigenvalues are extracted (sparse).
-
-NOTE (referee fix): The output CSV now contains both ``min_gap`` (absolute, in
-units of the normalised Hamiltonian) and ``rel_gap`` (min_gap divided by the
-energy range of H_C), which is the representation-invariant quantity used in the
-manuscript.  The s-grid has been increased from 19 to 101 points so that
-Delta_min is reliably converged; a grid-convergence check (19/51/101 points) is
-included via the --convergence flag.
+Output: results/raw/spectral_gap.csv
 """
 from __future__ import annotations
 
-import argparse
 import time
-from pathlib import Path
+from multiprocessing import Pool
 
 import numpy as np
 import pandas as pd
-import scipy.sparse as sp
-from scipy.sparse.linalg import eigsh
+from scipy.optimize import minimize_scalar
 
-import problems as P
+import config as C
 import qaoa as QA
 import qubo as Q
 
-ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "results" / "raw"
-
-RHOS = [0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0]
-# Referee: increase from 19 → 101 points for gap convergence.
-S_GRID = np.linspace(0.05, 0.95, 101)
+MUS = [m for m in C.MUS if 0.05 <= m <= 50]
+S_FINE = np.linspace(0.02, 0.98, 201)
+SUBGRIDS = {21: 10, 51: 4, 101: 2, 201: 1}
 BASE = 9_300_000
-NMAX = 10            # dense eigensolve cap (dim 2^10 = 1024)
+NMAX = 10
+N_INST = 5
 
 
-def driver(N):
-    """Sparse -sum_j X_j on N qubits (off-diagonal -1 at single-bit flips)."""
+def driver_dense(N):
     dim = 2 ** N
-    rows = np.repeat(np.arange(dim), N)
-    qs = np.tile(np.arange(N), dim)
-    cols = rows ^ (1 << qs)
-    data = -np.ones(rows.size)
-    return sp.csr_matrix((data, (rows, cols)), shape=(dim, dim))
+    H = np.zeros((dim, dim))
+    for q in range(N):
+        idx = np.arange(dim)
+        H[idx, idx ^ (1 << q)] = -1.0
+    return H
 
 
-def min_gap(C, Hx, s_grid, N):
-    """Minimum gap along the anneal path via dense Hermitian eigensolve.
-    Restricted to N<=10 (dim<=1024) so this stays fast and exact."""
-    Hxd = Hx.toarray()
-    g = np.inf
-    for s in s_grid:
-        H = (1 - s) * Hxd
-        H[np.diag_indices_from(H)] += s * C
-        ev = np.linalg.eigvalsh(H)
-        g = min(g, float(ev[1] - ev[0]))
-    return g
+def gap_at(s, Cn, Hd):
+    H = (1 - s) * Hd
+    H[np.diag_indices_from(H)] += s * Cn
+    ev = np.linalg.eigvalsh(H)
+    return float(ev[1] - ev[0])
 
 
-def run(s_grid=S_GRID, out_suffix=""):
-    # gap-vs-rho (Big-M effect): unbalanced, all three problems.
-    # formulation comparison at matched tiny n where slack still fits N<=NMAX.
+def gap_profile(Cn, Hd):
+    g = np.array([gap_at(s, Cn, Hd) for s in S_FINE])
+    out = {f"gap_grid{k}": float(g[::step].min()) for k, step in SUBGRIDS.items()}
+    i = int(np.argmin(g))
+    lo, hi = S_FINE[max(i - 1, 0)], S_FINE[min(i + 1, len(S_FINE) - 1)]
+    r = minimize_scalar(lambda s: gap_at(s, Cn, Hd), bounds=(lo, hi),
+                        method="bounded", options={"xatol": 1e-6})
+    out["gap_refined"] = float(min(r.fun, g[i]))
+    out["s_star"] = float(r.x if r.fun < g[i] else S_FINE[i])
+    return out
+
+
+def _rows(args):
+    prob_name, n, k, forms, kap = args
+    inst, _ = C.make_instance(prob_name, n, k, base=BASE)
+    rows = []
+    for form in forms:
+        for mu in MUS:
+            bqm, labels, _ = Q.BUILDERS[form](inst, mu, kappa=kap)
+            Cv, _, order = QA.cost_vector(bqm, labels)
+            N = len(order)
+            if N > NMAX:
+                continue
+            spread = float(Cv.max() - Cv.min())
+            Cn = (Cv - Cv.min()) / spread
+            rows.append({"problem": prob_name, "n": n, "instance": k,
+                         "formulation": form, "mu": mu, "qubits": N,
+                         "energy_range_over_cmax": spread / inst.c_max,
+                         **gap_profile(Cn, driver_dense(N))})
+    return rows
+
+
+def main():
+    kap = C.load_calibration()["kappa"]
     configs = [("KP", [6, 8, 10], ["unbalanced"]),
                ("MKP", [6, 8], ["unbalanced"]),
                ("SC", [6, 8, 10], ["unbalanced"]),
+               ("WSC", [6, 8, 10], ["unbalanced"]),
+               ("VC", [6, 8, 10], ["unbalanced"]),
                ("KP", [5], ["slack", "unbalanced"])]
-    rows = []
-    t0 = time.time()
-    for prob_name, sizes, forms in configs:
-        for n in sizes:
-            for k in range(5):
-                inst = P.GENERATORS[prob_name](n, BASE + 1000 * n + k)
-                for form in forms:
-                    for rho in RHOS:
-                        bqm, labels, _ = Q.BUILDERS[form](inst, rho)
-                        C, _, order = QA.cost_vector(bqm, labels)
-                        N = len(order)
-                        if N > NMAX:
-                            continue
-                        # Normalize by objective scale (c_max) for consistency
-                        # with the manuscript's penalty normalisation.
-                        Cn = (C - C.min()) / inst.c_max
-                        energy_range = float(Cn.max() - Cn.min())
-                        Hx = driver(N)
-                        g = min_gap(Cn, Hx, s_grid, N)
-                        # rel_gap: gap relative to the energy budget of H_C.
-                        # This is representation-invariant under positive
-                        # rescaling of H_C (referee concern 1 / issue 13).
-                        rel_gap = g / energy_range if energy_range > 0 else np.nan
-                        rows.append({"problem": prob_name, "n": n, "instance": k,
-                                     "formulation": form, "rho": rho,
-                                     "qubits": N,
-                                     "min_gap": g,
-                                     "rel_gap": rel_gap,
-                                     "energy_range": energy_range})
-            print(f"[gap] {prob_name} n={n} ({time.time()-t0:.0f}s)", flush=True)
-    fname = f"spectral_gap{out_suffix}.csv"
-    pd.DataFrame(rows).to_csv(RAW / fname, index=False)
-    print(f"[gap] wrote {fname} ({time.time()-t0:.0f}s)")
-
-
-def convergence_check():
-    """Grid-convergence study: run with 19, 51, 101 s-points and compare."""
-    print("[gap] Running grid-convergence study: 19 / 51 / 101 s-points ...")
-    for n_pts in [19, 51, 101]:
-        grid = np.linspace(0.05, 0.95, n_pts)
-        run(s_grid=grid, out_suffix=f"_conv{n_pts}")
-        print(f"[gap] Finished n_pts={n_pts}")
+    jobs = [(p, n, k, forms, kap) for p, ns, forms in configs for n in ns
+            for k in range(N_INST)]
+    rows, t0 = [], time.time()
+    with Pool() as pool:
+        for i, r in enumerate(pool.imap_unordered(_rows, jobs), 1):
+            rows += r
+            if i % 10 == 0:
+                print(f"[gap] {i}/{len(jobs)} ({time.time()-t0:.0f}s)",
+                      flush=True)
+    df = pd.DataFrame(rows)
+    df.to_csv(C.RAW / "spectral_gap.csv", index=False)
+    conv = df[[f"gap_grid{k}" for k in SUBGRIDS]].div(df["gap_refined"], axis=0)
+    print("max relative overestimate of Delta_min vs refined, per grid:")
+    print((conv - 1).max().to_string())
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--convergence", action="store_true",
-                    help="Run grid-convergence check (19/51/101 s-points).")
-    args = ap.parse_args()
-    if args.convergence:
-        convergence_check()
-    else:
-        run()
+    main()

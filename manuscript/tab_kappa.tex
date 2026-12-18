@@ -1,0 +1,12 @@
+\begin{table}[t]\centering\small
+\caption{Joint $(\mu,\kappa)$ dependence of the unbalanced encoding. For each stabilizer $\kappa$ (row-normalized units; penalty minimum at $\tilde h^\star=1/2\kappa$), $\hat\mu(\kappa)$ is refitted on training instances and scored on held-out ones: expected ratio, retention of the joint $(\mu,\kappa)$ oracle, and feasibility. The frozen $\hat\kappa$ is the bold row.}\label{tab:kappa}
+\begin{tabular}{cc cccc cccc}\toprule
+& & \multicolumn{4}{c}{Packing (KP, MKP)} & \multicolumn{4}{c}{Covering (SC, WSC, VC)}\\\cmidrule(lr){3-6}\cmidrule(lr){7-10}
+$\kappa$ & $\tilde h^\star$ & $\hat\mu$ & Ratio & Ret.\% & Feas. & $\hat\mu$ & Ratio & Ret.\% & Feas.\\\midrule
+0.03 & 16.7 & 1 & 0.513 & 52 & 0.97 & 0.5 & 0.321 & 36 & 0.99\\
+0.1 & 5 & 1 & 0.731 & 75 & 0.96 & 0.5 & 0.405 & 46 & 0.99\\
+0.3 & 1.67 & 2 & 0.867 & 89 & 1.00 & 0.5 & 0.585 & 66 & 0.94\\
+0.5 & 1 & 2 & 0.917 & 94 & 1.00 & 0.5 & 0.615 & 70 & 0.86\\
+\textbf{1} & \textbf{0.5} & \textbf{2} & \textbf{0.918} & \textbf{94} & \textbf{0.98} & \textbf{1} & \textbf{0.688} & \textbf{78} & \textbf{0.78}\\
+2 & 0.25 & 2 & 0.759 & 78 & 0.84 & 200 & 0.262 & 30 & 0.33\\
+\bottomrule\end{tabular}\end{table}
