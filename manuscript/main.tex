@@ -608,7 +608,7 @@ WSC) remains well below the packing families.}
 \input{tab_encoding}
 
 \begin{figure*}[!t]\centering
-\includegraphics[width=0.95\textwidth]{fig6_encoding_comparison.pdf}
+\includegraphics[width=0.95\textwidth]{fig5_encoding_comparison.pdf}
 \caption{\new{Held-out encoding comparison (frozen parameters; $95\%$ bootstrap
 intervals; stars: paired Wilcoxon $p<0.05$, $0.01$, $0.001$) and QUBO size.}}
 \label{fig:enc}
@@ -645,7 +645,7 @@ general.}
 \input{tab_cross}
 
 \begin{figure}[!t]\centering
-\includegraphics[width=\columnwidth]{fig5_cross_solver.pdf}
+\includegraphics[width=\columnwidth]{fig6_cross_solver.pdf}
 \caption{\new{Cross-solver retention of the SA-calibrated $\hat\mu$ on held-out
 instances ($95\%$ bootstrap intervals).}}
 \label{fig:cross}
@@ -736,7 +736,7 @@ not remove, the value of a short on-device check, and it is not evidence that a
 uniquely defined optimum transfers from SA to QAOA.}
 
 \begin{figure*}[!t]\centering
-\includegraphics[width=\textwidth]{fig8_qaoa_transfer.pdf}
+\includegraphics[width=\textwidth]{fig7_qaoa_transfer.pdf}
 \caption{\new{Expected ratio of SA and of QAOA ($p=2$, exact statevector),
 each normalized to its own peak, against $\mu$ (unbalanced, $\hat\kappa$). Shaded:
 QAOA near-optimal band ($\ge95\%$ of peak); dashed: frozen classical $\hat\mu$.}}
@@ -758,7 +758,7 @@ physical counts after routing are reported in \S\ref{sec:hw}.}
 \input{tab_logical}
 
 \begin{figure*}[!t]\centering
-\includegraphics[width=\textwidth]{fig9_logical_resources.pdf}
+\includegraphics[width=\textwidth]{fig8_logical_resources.pdf}
 \caption{\new{Logical circuit resources against $n$ for all families (solid:
 slack; dashed: unbalanced). Not transpiled hardware counts.}}
 \label{fig:circuit}
@@ -779,14 +779,14 @@ illustrative first-order budget, not a fidelity measurement, and
 \S\ref{sec:hw} replaces it with a backend-calibrated noise model.}
 
 \begin{figure}[!t]\centering
-\includegraphics[width=\columnwidth]{fig10_qaoa_depth.pdf}
+\includegraphics[width=\columnwidth]{fig9_qaoa_depth.pdf}
 \caption{\new{QAOA on knapsack at each encoding's calibrated $\hat\mu$:
 expected ratio and probability of the optimum against depth $p$.}}
 \label{fig:depth}
 \end{figure}
 
 \begin{figure}[!t]\centering
-\includegraphics[width=\columnwidth]{fig11_qaoa_noise.pdf}
+\includegraphics[width=\columnwidth]{fig10_qaoa_noise.pdf}
 \caption{\new{Phenomenological noise budget (knapsack, $p=1$): modeled survival
 factor and modeled noisy expected ratio against the two-qubit error rate.
 Illustrative only; see Table~\ref{tab:hw} for a device-calibrated model.}}
@@ -817,7 +817,7 @@ multipliers it is $\gapCalRatio$ times larger. These are
 small-$N$ results and do not establish asymptotic runtimes.}
 
 \begin{figure*}[!t]\centering
-\includegraphics[width=\textwidth]{fig12_spectral_gap.pdf}
+\includegraphics[width=\textwidth]{fig11_spectral_gap.pdf}
 \caption{\new{Minimum gap with $H_C$ rescaled to unit range before
 diagonalization. Left: unbalanced encoding, all families, against $\mu$. Middle:
 slack versus unbalanced on knapsack ($n=5$), both against the same $\mu$ axis. Right: largest and median
@@ -868,7 +868,7 @@ hardware is left to future work.}
 \input{tab_hw}
 
 \begin{figure*}[!t]\centering
-\includegraphics[width=\textwidth]{fig13_hardware_ibm.pdf}
+\includegraphics[width=\textwidth]{fig12_hardware_ibm.pdf}
 \caption{\new{Frozen-parameter local sweep $\mu=f\hat\mu$ on the
 \texttt{ibm\_fez} calibration snapshot ($p=2$, device noise model): noiseless
 and noisy expected ratio. Dashed: the classically frozen value $f=1$.}}

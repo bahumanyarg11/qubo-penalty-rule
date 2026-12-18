@@ -174,7 +174,7 @@ def fig_cross_solver(rule_eval):
         ax.set_title(ct.capitalize()); ax.grid(axis="x", alpha=0)
     axes[0].set_ylabel("Retention of oracle (%)")
     axes[0].legend(loc="lower left")
-    _save(fig, "fig5_cross_solver")
+    _save(fig, "fig6_cross_solver")
 
 
 # Fig 6 -- encoding comparison (held-out, frozen) ---------------------------
@@ -217,7 +217,7 @@ def fig_formulation(sf, varc):
     axes[1].set_xticks(x); axes[1].set_xticklabels(C.FAMILIES)
     axes[1].set_ylabel("QUBO variables (mean)"); axes[1].legend()
     axes[1].grid(axis="x", alpha=0)
-    _save(fig, "fig6_encoding_comparison")
+    _save(fig, "fig5_encoding_comparison")
 
 
 # Fig 7 -- representation invariance ----------------------------------------
@@ -237,7 +237,7 @@ def fig_invariance(inv):
         ax.set_title(FORM_LABEL[form])
     axes[0].set_ylabel(r"Fitted $\hat\mu$")
     axes[1].legend(fontsize=7.5)
-    _save(fig, "fig7_invariance")
+    _save(fig, "figS1_invariance")
 
 
 def main():

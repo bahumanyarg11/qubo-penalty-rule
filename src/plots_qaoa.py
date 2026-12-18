@@ -52,7 +52,7 @@ def fig_transfer(df, cal):
         ax.set_xlabel(r"$\mu$"); ax.set_ylim(0, 1.05)
     axes[0].set_ylabel("Expected ratio / own peak")
     axes[0].legend(fontsize=7, loc="lower right")
-    _save(fig, "fig8_qaoa_transfer")
+    _save(fig, "fig7_qaoa_transfer")
 
 
 def fig_circuit(dc):
@@ -71,7 +71,7 @@ def fig_circuit(dc):
         ax.set_title(lab)
     axes[0].legend(title="solid: slack, dashed: unbalanced", fontsize=7,
                    title_fontsize=7, ncol=2)
-    _save(fig, "fig9_logical_resources")
+    _save(fig, "fig8_logical_resources")
 
 
 def fig_depth(dd):
@@ -88,7 +88,7 @@ def fig_depth(dd):
         ax.set_xticks([1, 2, 3]); ax.set_xlabel("QAOA depth $p$")
         ax.set_ylabel(lab)
     axes[0].legend()
-    _save(fig, "fig10_qaoa_depth")
+    _save(fig, "fig9_qaoa_depth")
 
 
 def fig_noise(dn):
@@ -105,7 +105,7 @@ def fig_noise(dn):
     for ax in axes:
         ax.set_xlabel(r"Two-qubit error rate $\varepsilon$")
     axes[0].legend()
-    _save(fig, "fig11_qaoa_noise")
+    _save(fig, "fig10_qaoa_noise")
 
 
 def fig_gap(dg, cal):
@@ -139,7 +139,7 @@ def fig_gap(dg, cal):
     axes[2].set_xlabel("$s$-grid points")
     axes[2].set_ylabel(r"Overestimate of $\Delta_{\min}$ (%)")
     axes[2].set_title("Grid convergence"); axes[2].legend(fontsize=7.5)
-    _save(fig, "fig12_spectral_gap")
+    _save(fig, "fig11_spectral_gap")
 
 
 def fig_hardware(dh):
@@ -159,7 +159,7 @@ def fig_hardware(dh):
         ax.set_title(f"{fam}, $n={n}$"); ax.set_xlabel(r"$\mu/\hat\mu$")
     np.atleast_1d(axes)[0].set_ylabel("Expected approx. ratio")
     np.atleast_1d(axes)[0].legend(fontsize=7)
-    _save(fig, "fig13_hardware_ibm")
+    _save(fig, "fig12_hardware_ibm")
 
 
 def main():
